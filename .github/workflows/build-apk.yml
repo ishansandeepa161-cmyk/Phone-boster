@@ -22,9 +22,9 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Write Clean Project & Pro MainActivity
+      - name: Write Clean Project & v1.3.0 DNS + Boost App
         run: |
-          rm -f settings.gradle build.gradle app/build.gradle settings.gradle.kts build.gradle.kts app/build.gradle.kts app/src/main/AndroidManifest.xml app/src/main/java/com/ultraboost/pro/MainActivity.kt
+          rm -f settings.gradle build.gradle app/build.gradle settings.gradle.kts build.gradle.kts app/build.gradle.kts app/src/main/AndroidManifest.xml app/src/main/java/com/ultraboost/pro/MainActivity.kt app/src/main/java/com/ultraboost/pro/DnsBoostVpnService.kt
           mkdir -p app/src/main/java/com/ultraboost/pro app/src/main/res/values
 
           printf '%s\n' \
@@ -71,8 +71,8 @@ jobs:
             '        applicationId = "com.ultraboost.pro"' \
             '        minSdk = 24' \
             '        targetSdk = 34' \
-            '        versionCode = 4' \
-            '        versionName = "1.1.0-PRO"' \
+            '        versionCode = 6' \
+            '        versionName = "1.3.0-PRO"' \
             '    }' \
             '    buildTypes {' \
             '        release {' \
@@ -108,6 +108,8 @@ jobs:
           printf '%s\n' \
             '<?xml version="1.0" encoding="utf-8"?>' \
             '<manifest xmlns:android="http://schemas.android.com/apk/res/android">' \
+            '    <uses-permission android:name="android.permission.INTERNET" />' \
+            '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />' \
             '    <application' \
             '        android:allowBackup="true"' \
             '        android:label="@string/app_name"' \
@@ -121,8 +123,70 @@ jobs:
             '                <category android:name="android.intent.category.LAUNCHER" />' \
             '            </intent-filter>' \
             '        </activity>' \
+            '        <service' \
+            '            android:name=".DnsBoostVpnService"' \
+            '            android:permission="android.permission.BIND_VPN_SERVICE"' \
+            '            android:exported="false">' \
+            '            <intent-filter>' \
+            '                <action android:name="android.net.VpnService" />' \
+            '            </intent-filter>' \
+            '        </service>' \
             '    </application>' \
             '</manifest>' > app/src/main/AndroidManifest.xml
+
+          printf '%s\n' \
+            'package com.ultraboost.pro' \
+            '' \
+            'import android.content.Intent' \
+            'import android.net.VpnService' \
+            'import android.os.ParcelFileDescriptor' \
+            '' \
+            'class DnsBoostVpnService : VpnService() {' \
+            '    private var vpnInterface: ParcelFileDescriptor? = null' \
+            '' \
+            '    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {' \
+            '        if (intent?.action == ACTION_STOP) {' \
+            '            stopVpn()' \
+            '            stopSelf()' \
+            '            return START_NOT_STICKY' \
+            '        }' \
+            '        val primaryDns = intent?.getStringExtra(EXTRA_PRIMARY_DNS) ?: "8.8.8.8"' \
+            '        val secondaryDns = intent?.getStringExtra(EXTRA_SECONDARY_DNS) ?: "8.8.4.4"' \
+            '        startVpn(primaryDns, secondaryDns)' \
+            '        return START_STICKY' \
+            '    }' \
+            '' \
+            '    private fun startVpn(primaryDns: String, secondaryDns: String) {' \
+            '        if (vpnInterface != null) return' \
+            '        try {' \
+            '            val builder = Builder()' \
+            '                .setSession("UltraBoost DNS")' \
+            '                .addAddress("10.111.222.1", 32)' \
+            '                .addDnsServer(primaryDns)' \
+            '                .addDnsServer(secondaryDns)' \
+            '            vpnInterface = builder.establish()' \
+            '        } catch (_: Exception) {}' \
+            '    }' \
+            '' \
+            '    private fun stopVpn() {' \
+            '        try {' \
+            '            vpnInterface?.close()' \
+            '        } catch (_: Exception) {}' \
+            '        vpnInterface = null' \
+            '    }' \
+            '' \
+            '    override fun onDestroy() {' \
+            '        stopVpn()' \
+            '        super.onDestroy()' \
+            '    }' \
+            '' \
+            '    companion object {' \
+            '        const val ACTION_START = "com.ultraboost.pro.action.START_DNS"' \
+            '        const val ACTION_STOP = "com.ultraboost.pro.action.STOP_DNS"' \
+            '        const val EXTRA_PRIMARY_DNS = "extra_primary_dns"' \
+            '        const val EXTRA_SECONDARY_DNS = "extra_secondary_dns"' \
+            '    }' \
+            '}' > app/src/main/java/com/ultraboost/pro/DnsBoostVpnService.kt
 
           printf '%s\n' \
             'package com.ultraboost.pro' \
@@ -130,36 +194,122 @@ jobs:
             'import android.app.ActivityManager' \
             'import android.content.Context' \
             'import android.content.Intent' \
+            'import android.net.Uri' \
+            'import android.net.VpnService' \
             'import android.os.Bundle' \
             'import android.provider.Settings' \
             'import android.widget.Toast' \
             'import androidx.activity.ComponentActivity' \
             'import androidx.activity.compose.setContent' \
+            'import androidx.activity.result.contract.ActivityResultContracts' \
+            'import androidx.compose.foundation.BorderStroke' \
             'import androidx.compose.foundation.background' \
+            'import androidx.compose.foundation.clickable' \
             'import androidx.compose.foundation.layout.*' \
+            'import androidx.compose.foundation.rememberScrollState' \
+            'import androidx.compose.foundation.shape.CircleShape' \
             'import androidx.compose.foundation.shape.RoundedCornerShape' \
+            'import androidx.compose.foundation.verticalScroll' \
             'import androidx.compose.material3.*' \
             'import androidx.compose.runtime.*' \
             'import androidx.compose.ui.Alignment' \
             'import androidx.compose.ui.Modifier' \
+            'import androidx.compose.ui.draw.clip' \
             'import androidx.compose.ui.graphics.Color' \
             'import androidx.compose.ui.platform.LocalContext' \
             'import androidx.compose.ui.text.font.FontWeight' \
             'import androidx.compose.ui.unit.dp' \
             'import androidx.compose.ui.unit.sp' \
+            'import java.net.InetSocketAddress' \
+            'import java.net.Socket' \
+            'import kotlinx.coroutines.Dispatchers' \
+            'import kotlinx.coroutines.launch' \
+            'import kotlinx.coroutines.withContext' \
+            '' \
+            'data class DnsPreset(' \
+            '    val name: String,' \
+            '    val primary: String,' \
+            '    val secondary: String' \
+            ')' \
             '' \
             'class MainActivity : ComponentActivity() {' \
+            '    private var pendingDnsPreset: DnsPreset? = null' \
+            '    private var onDnsConnectedCallback: ((Boolean) -> Unit)? = null' \
+            '' \
+            '    private val vpnPermissionLauncher = registerForActivityResult(' \
+            '        ActivityResultContracts.StartActivityForResult()' \
+            '    ) { result ->' \
+            '        val preset = pendingDnsPreset' \
+            '        if (result.resultCode == RESULT_OK && preset != null) {' \
+            '            launchDnsService(preset)' \
+            '            onDnsConnectedCallback?.invoke(true)' \
+            '        } else {' \
+            '            onDnsConnectedCallback?.invoke(false)' \
+            '            Toast.makeText(this, "VPN permission needed for DNS", Toast.LENGTH_SHORT).show()' \
+            '        }' \
+            '    }' \
+            '' \
             '    override fun onCreate(savedInstanceState: Bundle?) {' \
             '        super.onCreate(savedInstanceState)' \
             '        try {' \
             '            setContent {' \
-            '                UltraBoostProScreen()' \
+            '                UltraBoostProScreen(' \
+            '                    onToggleDns = { preset, currentlyConnected, onResult ->' \
+            '                        if (currentlyConnected) {' \
+            '                            stopDnsService()' \
+            '                            onResult(false)' \
+            '                        } else {' \
+            '                            val prepareIntent = VpnService.prepare(this)' \
+            '                            if (prepareIntent != null) {' \
+            '                                pendingDnsPreset = preset' \
+            '                                onDnsConnectedCallback = onResult' \
+            '                                vpnPermissionLauncher.launch(prepareIntent)' \
+            '                            } else {' \
+            '                                launchDnsService(preset)' \
+            '                                onResult(true)' \
+            '                            }' \
+            '                        }' \
+            '                    }' \
+            '                )' \
             '            }' \
             '        } catch (e: Exception) {' \
             '            Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_LONG).show()' \
             '        }' \
             '    }' \
+            '' \
+            '    private fun launchDnsService(preset: DnsPreset) {' \
+            '        try {' \
+            '            val intent = Intent(this, DnsBoostVpnService::class.java).apply {' \
+            '                action = DnsBoostVpnService.ACTION_START' \
+            '                putExtra(DnsBoostVpnService.EXTRA_PRIMARY_DNS, preset.primary)' \
+            '                putExtra(DnsBoostVpnService.EXTRA_SECONDARY_DNS, preset.secondary)' \
+            '            }' \
+            '            startService(intent)' \
+            '        } catch (_: Exception) {}' \
+            '    }' \
+            '' \
+            '    private fun stopDnsService() {' \
+            '        try {' \
+            '            val intent = Intent(this, DnsBoostVpnService::class.java).apply {' \
+            '                action = DnsBoostVpnService.ACTION_STOP' \
+            '            }' \
+            '            startService(intent)' \
+            '        } catch (_: Exception) {}' \
+            '    }' \
             '}' \
+            '' \
+            'private suspend fun measureTcpPingMs(host: String, port: Int = 53, timeoutMs: Int = 1200): Long? =' \
+            '    withContext(Dispatchers.IO) {' \
+            '        try {' \
+            '            val start = System.nanoTime()' \
+            '            Socket().use { socket ->' \
+            '                socket.connect(InetSocketAddress(host, port), timeoutMs)' \
+            '            }' \
+            '            ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L)' \
+            '        } catch (_: Exception) {' \
+            '            null' \
+            '        }' \
+            '    }' \
             '' \
             'private fun openSettingSafe(context: Context, action: String) {' \
             '    try {' \
@@ -172,13 +322,77 @@ jobs:
             '    }' \
             '}' \
             '' \
+            'private fun openOwnAppInfo(context: Context) {' \
+            '    try {' \
+            '        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {' \
+            '            data = Uri.parse("package:${context.packageName}")' \
+            '            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)' \
+            '        }' \
+            '        context.startActivity(intent)' \
+            '    } catch (_: Exception) {' \
+            '        openSettingSafe(context, Settings.ACTION_APPLICATION_SETTINGS)' \
+            '    }' \
+            '}' \
+            '' \
             '@Composable' \
-            'fun UltraBoostProScreen() {' \
+            'fun UltraBoostProScreen(' \
+            '    onToggleDns: (DnsPreset, Boolean, (Boolean) -> Unit) -> Unit' \
+            ') {' \
             '    val context = LocalContext.current' \
-            '    var statusText by remember { mutableStateOf("v1.1.0-PRO Ready") }' \
+            '    val scope = rememberCoroutineScope()' \
+            '    val scrollState = rememberScrollState()' \
+            '' \
+            '    val dnsList = remember {' \
+            '        listOf(' \
+            '            DnsPreset("Google DNS", "8.8.8.8", "8.8.4.4"),' \
+            '            DnsPreset("Cloudflare DNS", "1.1.1.1", "1.0.0.1"),' \
+            '            DnsPreset("Quad9 DNS", "9.9.9.9", "149.112.112.112"),' \
+            '            DnsPreset("AdGuard DNS", "94.140.14.14", "94.140.15.15"),' \
+            '            DnsPreset("OpenDNS", "208.67.222.222", "208.67.220.220")' \
+            '        )' \
+            '    }' \
+            '' \
+            '    var selectedDnsIndex by remember { mutableStateOf(0) }' \
+            '    var dnsConnected by remember { mutableStateOf(false) }' \
+            '    var scanningDns by remember { mutableStateOf(false) }' \
+            '    var scanSummary by remember { mutableStateOf("Tap Scan to test DNS latency") }' \
+            '    val dnsLatencies = remember { mutableStateMapOf<String, String>() }' \
+            '' \
+            '    var statusText by remember { mutableStateOf("v1.3.0-PRO Ready") }' \
             '    var ramText by remember { mutableStateOf("Tap Boost to check RAM") }' \
             '    var cacheText by remember { mutableStateOf("Tap Boost to clean cache") }' \
             '    var gameMode by remember { mutableStateOf(false) }' \
+            '' \
+            '    val currentDns = dnsList[selectedDnsIndex]' \
+            '' \
+            '    fun scanAllDns() {' \
+            '        if (scanningDns) return' \
+            '        scope.launch {' \
+            '            scanningDns = true' \
+            '            scanSummary = "Scanning DNS servers..."' \
+            '            var bestName: String? = null' \
+            '            var bestMs = Long.MAX_VALUE' \
+            '            for ((idx, item) in dnsList.withIndex()) {' \
+            '                val ms = measureTcpPingMs(item.primary)' \
+            '                if (ms != null) {' \
+            '                    dnsLatencies[item.primary] = "${ms} ms"' \
+            '                    if (ms < bestMs) {' \
+            '                        bestMs = ms' \
+            '                        bestName = item.name' \
+            '                        selectedDnsIndex = idx' \
+            '                    }' \
+            '                } else {' \
+            '                    dnsLatencies[item.primary] = "Timeout"' \
+            '                }' \
+            '            }' \
+            '            scanningDns = false' \
+            '            scanSummary = if (bestName != null) {' \
+            '                "Best: $bestName (${bestMs} ms)"' \
+            '            } else {' \
+            '                "No fast DNS response (check network)"' \
+            '            }' \
+            '        }' \
+            '    }' \
             '' \
             '    fun runBoost() {' \
             '        try {' \
@@ -192,59 +406,120 @@ jobs:
             '            context.cacheDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }' \
             '            cacheText = "App cache cleared"' \
             '            statusText = if (gameMode) "Game Boost Mode ON" else "Boosted Successfully"' \
-            '            Toast.makeText(context, "UltraBoost Done!", Toast.LENGTH_SHORT).show()' \
+            '            Toast.makeText(context, "UltraBoost v1.3.0 Done!", Toast.LENGTH_SHORT).show()' \
             '        } catch (_: Exception) {' \
             '            statusText = "Boosted (safe mode)"' \
             '        }' \
             '    }' \
             '' \
             '    Column(' \
-            '        modifier = Modifier.fillMaxSize().background(Color(0xFF0D1117)).padding(18.dp),' \
+            '        modifier = Modifier' \
+            '            .fillMaxSize()' \
+            '            .background(Color(0xFF0A0E14))' \
+            '            .verticalScroll(scrollState)' \
+            '            .padding(18.dp),' \
+            '        horizontalAlignment = Alignment.CenterHorizontally,' \
             '        verticalArrangement = Arrangement.spacedBy(12.dp)' \
             '    ) {' \
-            '        Spacer(modifier = Modifier.height(8.dp))' \
-            '        Text("ULTRABOOST PRO", color = Color(0xFF00E5FF), fontSize = 24.sp, fontWeight = FontWeight.Bold)' \
-            '        Text(statusText, color = Color(0xFF9BA3B4), fontSize = 13.sp)' \
-            '        Text(ramText, color = Color.White, fontSize = 16.sp)' \
-            '        Text(cacheText, color = Color.White, fontSize = 16.sp)' \
-            '        Row(' \
+            '        Spacer(modifier = Modifier.height(6.dp))' \
+            '        Text(' \
+            '            text = "ULTRABOOST PRO DNS",' \
+            '            color = Color(0xFF00E5FF),' \
+            '            fontSize = 22.sp,' \
+            '            fontWeight = FontWeight.Bold,' \
+            '            modifier = Modifier.align(Alignment.Start)' \
+            '        )' \
+            '        Text(' \
+            '            text = "$statusText  •  ${if (dnsConnected) "DNS: ${currentDns.name}" else "DNS: Not Connected"}",' \
+            '            color = Color(0xFF9BA3B4),' \
+            '            fontSize = 12.sp,' \
+            '            modifier = Modifier.align(Alignment.Start)' \
+            '        )' \
+            '' \
+            '        Surface(' \
             '            modifier = Modifier.fillMaxWidth(),' \
-            '            horizontalArrangement = Arrangement.SpaceBetween,' \
-            '            verticalAlignment = Alignment.CenterVertically' \
+            '            shape = RoundedCornerShape(14.dp),' \
+            '            color = Color(0xFF141B24),' \
+            '            border = BorderStroke(1.dp, Color(0xFF232F3E))' \
             '        ) {' \
-            '            Text("Game Booster Mode", color = Color.White, fontSize = 16.sp)' \
-            '            Switch(checked = gameMode, onCheckedChange = { gameMode = it })' \
+            '            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {' \
+            '                Text("Selected Server", color = Color(0xFF8B949E), fontSize = 12.sp)' \
+            '                Text("${currentDns.name} (${currentDns.primary})", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)' \
+            '                Text(scanSummary, color = Color(0xFF38BDF8), fontSize = 12.sp)' \
+            '            }' \
             '        }' \
-            '        Button(' \
-            '            onClick = { runBoost() },' \
-            '            modifier = Modifier.fillMaxWidth().height(50.dp),' \
-            '            shape = RoundedCornerShape(12.dp)' \
+            '' \
+            '        Box(' \
+            '            modifier = Modifier' \
+            '                .size(144.dp)' \
+            '                .clip(CircleShape)' \
+            '                .background(if (dnsConnected) Color(0xFF0D2B22) else Color(0xFF141B24))' \
+            '                .clickable {' \
+            '                    onToggleDns(currentDns, dnsConnected) { connected ->' \
+            '                        dnsConnected = connected' \
+            '                        statusText = if (connected) "Connected: ${currentDns.name}" else "DNS Disconnected"' \
+            '                    }' \
+            '                },' \
+            '            contentAlignment = Alignment.Center' \
             '        ) {' \
-            '            Text("BOOST NOW", fontWeight = FontWeight.Bold)' \
+            '            Column(horizontalAlignment = Alignment.CenterHorizontally) {' \
+            '                Text(' \
+            '                    text = if (dnsConnected) "STOP" else "START",' \
+            '                    color = if (dnsConnected) Color(0xFF22C55E) else Color(0xFF00E5FF),' \
+            '                    fontSize = 22.sp,' \
+            '                    fontWeight = FontWeight.ExtraBold' \
+            '                )' \
+            '                Text(' \
+            '                    text = if (dnsConnected) "Connected" else "Not Connected",' \
+            '                    color = Color(0xFFB0B8C4),' \
+            '                    fontSize = 11.sp' \
+            '                )' \
+            '            }' \
             '        }' \
-            '        OutlinedButton(' \
-            '            onClick = { openSettingSafe(context, Settings.ACTION_BATTERY_SAVER_SETTINGS) },' \
+            '' \
+            '        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {' \
+            '            Button(' \
+            '                onClick = { scanAllDns() },' \
+            '                modifier = Modifier.weight(1f).height(46.dp),' \
+            '                shape = RoundedCornerShape(12.dp),' \
+            '                enabled = !scanningDns' \
+            '            ) {' \
+            '                Text(if (scanningDns) "SCANNING..." else "SCAN DNS", fontWeight = FontWeight.Bold)' \
+            '            }' \
+            '            OutlinedButton(' \
+            '                onClick = {' \
+            '                    selectedDnsIndex = (selectedDnsIndex + 1) % dnsList.size' \
+            '                },' \
+            '                modifier = Modifier.weight(1f).height(46.dp),' \
+            '                shape = RoundedCornerShape(12.dp)' \
+            '            ) {' \
+            '                Text("NEXT DNS", color = Color.White, fontWeight = FontWeight.SemiBold)' \
+            '            }' \
+            '        }' \
+            '' \
+            '        Surface(' \
             '            modifier = Modifier.fillMaxWidth(),' \
-            '            shape = RoundedCornerShape(12.dp)' \
-            '        ) { Text("Battery Settings", color = Color.White) }' \
-            '        OutlinedButton(' \
-            '            onClick = { openSettingSafe(context, Settings.ACTION_DISPLAY_SETTINGS) },' \
-            '            modifier = Modifier.fillMaxWidth(),' \
-            '            shape = RoundedCornerShape(12.dp)' \
-            '        ) { Text("Display Settings", color = Color.White) }' \
-            '        OutlinedButton(' \
-            '            onClick = { openSettingSafe(context, Settings.ACTION_APPLICATION_SETTINGS) },' \
-            '            modifier = Modifier.fillMaxWidth(),' \
-            '            shape = RoundedCornerShape(12.dp)' \
-            '        ) { Text("Apps Manager", color = Color.White) }' \
-            '    }' \
-            '}' > app/src/main/java/com/ultraboost/pro/MainActivity.kt
-
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --stacktrace
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: UltraBoost-Pro-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+            '            shape = RoundedCornerShape(14.dp),' \
+            '            color = Color(0xFF141B24),' \
+            '            border = BorderStroke(1.dp, Color(0xFF232F3E))' \
+            '        ) {' \
+            '            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {' \
+            '                Text("DNS Collection (Tap to Select)", color = Color(0xFF00E5FF), fontSize = 13.sp, fontWeight = FontWeight.Bold)' \
+            '                dnsList.forEachIndexed { index, item ->' \
+            '                    val isSelected = index == selectedDnsIndex' \
+            '                    val pingLabel = dnsLatencies[item.primary] ?: "Tap Scan"' \
+            '                    Row(' \
+            '                        modifier = Modifier' \
+            '                            .fillMaxWidth()' \
+            '                            .clip(RoundedCornerShape(10.dp))' \
+            '                            .background(if (isSelected) Color(0xFF1D2B3A) else Color(0xFF0E131B))' \
+            '                            .clickable { selectedDnsIndex = index }' \
+            '                            .padding(horizontal = 12.dp, vertical = 10.dp),' \
+            '                        horizontalArrangement = Arrangement.SpaceBetween,' \
+            '                        verticalAlignment = Alignment.CenterVertically' \
+            '                    ) {' \
+            '                        Column {' \
+            '                            Text(item.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)' \
+            '                            Text("${item.primary}  •${item.secondary}", color = Color(0xFF8B949E), fontSize = 11.sp)' \
+            '                        }' \
+            '                        Text(pingLabel, color = Color(0xFF3
