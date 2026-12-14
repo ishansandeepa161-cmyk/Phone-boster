@@ -1,3 +1,4 @@
+
 name: Build UltraBoost Pro APK
 
 on:
@@ -18,15 +19,44 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Install Gradle & Build Wrapper
+      - name: Ensure Root Gradle Files & Generate Wrapper
         run: |
-          GRADLE_VER="8.7"
-          curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VER}-bin.zip" -o gradle.zip
-          unzip -q gradle.zip -d /opt/gradle
-          export PATH="/opt/gradle/gradle-${GRADLE_VER}/bin:$PATH"
-          if [ ! -f "./gradlew" ]; then
-            gradle wrapper --gradle-version "${GRADLE_VER}" --distribution-type bin
+          pwd
+          ls -la
+          if [ ! -f "settings.gradle.kts" ]; then
+            cat << 'EOF' > settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "UltraBoostPro"
+          include(":app")
+          EOF
           fi
+
+          if [ ! -f "gradle.properties" ]; then
+            cat << 'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          android.nonTransitiveRClass=true
+          EOF
+          fi
+
+          GRADLE_VER="8.7"
+          curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VER}-bin.zip" -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /opt/gradle
+          /opt/gradle/gradle-${GRADLE_VER}/bin/gradle wrapper --gradle-version "${GRADLE_VER}" --distribution-type bin
           chmod +x ./gradlew
 
       - name: Build Debug APK
