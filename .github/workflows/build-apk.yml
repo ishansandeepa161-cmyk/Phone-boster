@@ -18,15 +18,14 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
-      - name: Generate Gradle Wrapper if missing
+      - name: Install Gradle & Build Wrapper
         run: |
+          GRADLE_VER="8.7"
+          curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VER}-bin.zip" -o gradle.zip
+          unzip -q gradle.zip -d /opt/gradle
+          export PATH="/opt/gradle/gradle-${GRADLE_VER}/bin:$PATH"
           if [ ! -f "./gradlew" ]; then
-            gradle wrapper --gradle-version 8.7 --distribution-type bin
+            gradle wrapper --gradle-version "${GRADLE_VER}" --distribution-type bin
           fi
           chmod +x ./gradlew
 
@@ -38,3 +37,4 @@ jobs:
         with:
           name: UltraBoost-Pro-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+
