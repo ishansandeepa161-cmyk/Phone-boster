@@ -22,7 +22,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Write Clean Gradle & Manifest Files
+      - name: Write Clean Project & Full App Code
         run: |
           rm -f settings.gradle build.gradle app/build.gradle settings.gradle.kts build.gradle.kts app/build.gradle.kts app/src/main/AndroidManifest.xml
           mkdir -p app/src/main/java/com/ultraboost/pro app/src/main/res/values
@@ -71,8 +71,8 @@ jobs:
             '        applicationId = "com.ultraboost.pro"' \
             '        minSdk = 24' \
             '        targetSdk = 34' \
-            '        versionCode = 1' \
-            '        versionName = "1.0.0-PRO"' \
+            '        versionCode = 2' \
+            '        versionName = "1.0.1-PRO"' \
             '    }' \
             '    buildTypes {' \
             '        release {' \
@@ -113,7 +113,6 @@ jobs:
             '    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />' \
             '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />' \
             '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />' \
-            '    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />' \
             '    <application' \
             '        android:allowBackup="true"' \
             '        android:label="@string/app_name"' \
@@ -128,20 +127,170 @@ jobs:
             '                <category android:name="android.intent.category.LAUNCHER" />' \
             '            </intent-filter>' \
             '        </activity>' \
-            '        <service' \
-            '            android:name=".DnsBoostVpnService"' \
-            '            android:permission="android.permission.BIND_VPN_SERVICE"' \
-            '            android:exported="false">' \
-            '            <intent-filter>' \
-            '                <action android:name="android.net.VpnService" />' \
-            '            </intent-filter>' \
-            '        </service>' \
-            '        <service' \
-            '            android:name=".FloatingHudService"' \
-            '            android:exported="false"' \
-            '            android:foregroundServiceType="specialUse" />' \
             '    </application>' \
             '</manifest>' > app/src/main/AndroidManifest.xml
+
+          cat << 'EOF' > app/src/main/java/com/ultraboost/pro/MainActivity.kt
+          package com.ultraboost.pro
+
+          import android.app.ActivityManager
+          import android.content.Context
+          import android.os.Bundle
+          import android.widget.Toast
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.launch
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent {
+                      UltraBoostApp()
+                  }
+              }
+          }
+
+          @Composable
+          fun UltraBoostApp() {
+              val context = LocalContext.current
+              val scope = rememberCoroutineScope()
+
+              var ramUsageText by remember { mutableStateOf("Checking RAM...") }
+              var cacheSizeText by remember { mutableStateOf("Calculating...") }
+              var gameModeEnabled by remember { mutableStateOf(false) }
+              var statusMessage by remember { mutableStateOf("Ready to boost") }
+
+              fun refreshStats() {
+                  val actManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                  val memInfo = ActivityManager.MemoryInfo()
+                  actManager.getMemoryInfo(memInfo)
+                  val totalGb = memInfo.totalMem / (1024.0 * 1024.0 * 1024.0)
+                  val availGb = memInfo.availMem / (1024.0 * 1024.0 * 1024.0)
+                  val usedGb = (totalGb - availGb).coerceAtLeast(0.1)
+                  ramUsageText = String.format("%.1f GB / %.1f GB Used", usedGb, totalGb)
+
+                  val cacheBytes = getFolderSize(context.cacheDir) +
+                      (context.externalCacheDir?.let { getFolderSize(it) } ?: 0L)
+                  val cacheMb = cacheBytes / (1024.0 * 1024.0)
+                  cacheSizeText = String.format("%.2f MB Cache", cacheMb)
+              }
+
+              LaunchedEffect(Unit) {
+                  refreshStats()
+              }
+
+              Column(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .background(Color(0xFF0D1117))
+                      .padding(20.dp),
+                  verticalArrangement = Arrangement.spacedBy(16.dp)
+              ) {
+                  Spacer(modifier = Modifier.height(12.dp))
+                  Text(
+                      text = "ULTRABOOST PRO",
+                      color = Color(0xFF00E5FF),
+                      fontSize = 24.sp,
+                      fontWeight = FontWeight.Bold
+                  )
+                  Text(
+                      text = statusMessage,
+                      color = Color(0xFF9BA3B4),
+                      fontSize = 14.sp
+                  )
+
+                  InfoCard(title = "RAM Status", value = ramUsageText)
+                  InfoCard(title = "App Cache", value = cacheSizeText)
+
+                  Row(
+                      modifier = Modifier
+                          .fillMaxWidth()
+                          .background(Color(0xFF161B22), RoundedCornerShape(14.dp))
+                          .padding(16.dp),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically
+                  ) {
+                      Column {
+                          Text("Game Booster Mode", color = Color.White, fontWeight = FontWeight.SemiBold)
+                          Text("Prioritize performance & smoothness", color = Color(0xFF9BA3B4), fontSize = 12.sp)
+                      }
+                      Switch(
+                          checked = gameModeEnabled,
+                          onCheckedChange = { enabled ->
+                              gameModeEnabled = enabled
+                              statusMessage = if (enabled) "Game Booster ON" else "Game Booster OFF"
+                          }
+                      )
+                  }
+
+                  Button(
+                      onClick = {
+                          scope.launch {
+                              statusMessage = "Boosting RAM & cleaning cache..."
+                              deleteFolderContents(context.cacheDir)
+                              context.externalCacheDir?.let { deleteFolderContents(it) }
+                              delay(400)
+                              refreshStats()
+                              statusMessage = "Boost completed!"
+                              Toast.makeText(context, "RAM & Cache Boosted!", Toast.LENGTH_SHORT).show()
+                          }
+                      },
+                      modifier = Modifier
+                          .fillMaxWidth()
+                          .height(54.dp),
+                      shape = RoundedCornerShape(14.dp)
+                  ) {
+                      Text("BOOST NOW", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                  }
+              }
+          }
+
+          @Composable
+          private fun InfoCard(title: String, value: String) {
+              Column(
+                  modifier = Modifier
+                      .fillMaxWidth()
+                      .background(Color(0xFF161B22), RoundedCornerShape(14.dp))
+                      .padding(16.dp)
+              ) {
+                  Text(text = title, color = Color(0xFF9BA3B4), fontSize = 13.sp)
+                  Spacer(modifier = Modifier.height(4.dp))
+                  Text(text = value, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+              }
+          }
+
+          private fun getFolderSize(dir: java.io.File): Long {
+              if (!dir.exists()) return 0L
+              var size = 0L
+              dir.listFiles()?.forEach { file ->
+                  size += if (file.isDirectory) getFolderSize(file) else file.length()
+              }
+              return size
+          }
+
+          private fun deleteFolderContents(dir: java.io.File) {
+              if (!dir.exists()) return
+              dir.listFiles()?.forEach { file ->
+                  if (file.isDirectory) {
+                      deleteFolderContents(file)
+                  }
+                  try { file.delete() } catch (_: Exception) {}
+              }
+          }
+          EOF
 
       - name: Build Debug APK
         run: gradle :app:assembleDebug --stacktrace
