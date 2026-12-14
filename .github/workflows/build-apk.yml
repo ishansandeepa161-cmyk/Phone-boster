@@ -520,6 +520,81 @@ jobs:
             '                    ) {' \
             '                        Column {' \
             '                            Text(item.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)' \
-            '                            Text("${item.primary}  •${item.secondary}", color = Color(0xFF8B949E), fontSize = 11.sp)' \
+            '                            Text("${item.primary}  •  ${item.secondary}", color = Color(0xFF8B949E), fontSize = 11.sp)' \
             '                        }' \
-            '                        Text(pingLabel, color = Color(0xFF3
+            '                        Text(pingLabel, color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold)' \
+            '                    }' \
+            '                }' \
+            '            }' \
+            '        }' \
+            '' \
+            '        Surface(' \
+            '            modifier = Modifier.fillMaxWidth(),' \
+            '            shape = RoundedCornerShape(14.dp),' \
+            '            color = Color(0xFF141B24),' \
+            '            border = BorderStroke(1.dp, Color(0xFF232F3E))' \
+            '        ) {' \
+            '            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {' \
+            '                Text("RAM & Game Booster", color = Color(0xFF00E5FF), fontSize = 14.sp, fontWeight = FontWeight.Bold)' \
+            '                Text(ramText, color = Color.White, fontSize = 14.sp)' \
+            '                Text(cacheText, color = Color.White, fontSize = 14.sp)' \
+            '                Row(' \
+            '                    modifier = Modifier.fillMaxWidth(),' \
+            '                    horizontalArrangement = Arrangement.SpaceBetween,' \
+            '                    verticalAlignment = Alignment.CenterVertically' \
+            '                ) {' \
+            '                    Text("Game Booster Mode", color = Color.White, fontSize = 15.sp)' \
+            '                    Switch(checked = gameMode, onCheckedChange = { gameMode = it })' \
+            '                }' \
+            '                Button(' \
+            '                    onClick = { runBoost() },' \
+            '                    modifier = Modifier.fillMaxWidth().height(48.dp),' \
+            '                    shape = RoundedCornerShape(12.dp)' \
+            '                ) {' \
+            '                    Text("BOOST NOW", fontWeight = FontWeight.Bold)' \
+            '                }' \
+            '            }' \
+            '        }' \
+            '' \
+            '        OutlinedButton(' \
+            '            onClick = { openSettingSafe(context, Settings.ACTION_BATTERY_SAVER_SETTINGS) },' \
+            '            modifier = Modifier.fillMaxWidth(),' \
+            '            shape = RoundedCornerShape(12.dp)' \
+            '        ) { Text("Battery Settings", color = Color.White) }' \
+            '        OutlinedButton(' \
+            '            onClick = { openSettingSafe(context, Settings.ACTION_DISPLAY_SETTINGS) },' \
+            '            modifier = Modifier.fillMaxWidth(),' \
+            '            shape = RoundedCornerShape(12.dp)' \
+            '        ) { Text("Display Settings", color = Color.White) }' \
+            '        OutlinedButton(' \
+            '            onClick = { openSettingSafe(context, Settings.ACTION_WIFI_SETTINGS) },' \
+            '            modifier = Modifier.fillMaxWidth(),' \
+            '            shape = RoundedCornerShape(12.dp)' \
+            '        ) { Text("Wi-Fi Settings", color = Color.White) }' \
+            '        OutlinedButton(' \
+            '            onClick = { openSettingSafe(context, Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) },' \
+            '            modifier = Modifier.fillMaxWidth(),' \
+            '            shape = RoundedCornerShape(12.dp)' \
+            '        ) { Text("Developer Options", color = Color.White) }' \
+            '        OutlinedButton(' \
+            '            onClick = { openSettingSafe(context, Settings.ACTION_APPLICATION_SETTINGS) },' \
+            '            modifier = Modifier.fillMaxWidth(),' \
+            '            shape = RoundedCornerShape(12.dp)' \
+            '        ) { Text("Apps Manager", color = Color.White) }' \
+            '        OutlinedButton(' \
+            '            onClick = { openOwnAppInfo(context) },' \
+            '            modifier = Modifier.fillMaxWidth(),' \
+            '            shape = RoundedCornerShape(12.dp)' \
+            '        ) { Text("UltraBoost App Info", color = Color.White) }' \
+            '        Spacer(modifier = Modifier.height(12.dp))' \
+            '    }' \
+            '}' > app/src/main/java/com/ultraboost/pro/MainActivity.kt
+
+      - name: Build Debug APK
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: UltraBoost-Pro-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
