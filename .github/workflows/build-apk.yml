@@ -1,47 +1,4 @@
-
-name: Build UltraBoost Pro APK
-
-on:
-  push:
-    branches: [ main ]
-  workflow_dispatch:
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Ensure Root Gradle Files & Generate Wrapper
-        run: |
-          pwd
-          ls -la
-          if [ ! -f "settings.gradle.kts" ]; then
-            cat << 'EOF' > settings.gradle.kts
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-          rootProject.name = "UltraBoostPro"
-          include(":app")
-          EOF
+EOF
           fi
 
           if [ ! -f "gradle.properties" ]; then
