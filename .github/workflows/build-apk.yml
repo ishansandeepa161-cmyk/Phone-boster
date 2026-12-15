@@ -22,7 +22,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Write Clean Project & v1.8.0 Red-Blue Neon App
+      - name: Write Clean Project & v1.9.0 Auto-Stop App
         run: |
           rm -f settings.gradle build.gradle app/build.gradle settings.gradle.kts build.gradle.kts app/build.gradle.kts app/src/main/AndroidManifest.xml app/src/main/java/com/ultraboost/pro/MainActivity.kt app/src/main/java/com/ultraboost/pro/DnsBoostVpnService.kt
           mkdir -p app/src/main/java/com/ultraboost/pro app/src/main/res/values app/src/main/res/drawable
@@ -71,8 +71,8 @@ jobs:
             '        applicationId = "com.ultraboost.pro"' \
             '        minSdk = 24' \
             '        targetSdk = 34' \
-            '        versionCode = 11' \
-            '        versionName = "1.8.0-REDNEON"' \
+            '        versionCode = 12' \
+            '        versionName = "1.9.0-REDNEON"' \
             '    }' \
             '    buildTypes {' \
             '        release {' \
@@ -135,6 +135,7 @@ jobs:
             '        <service' \
             '            android:name=".DnsBoostVpnService"' \
             '            android:permission="android.permission.BIND_VPN_SERVICE"' \
+            '            android:stopWithTask="true"' \
             '            android:exported="false">' \
             '            <intent-filter>' \
             '                <action android:name="android.net.VpnService" />' \
@@ -162,11 +163,17 @@ jobs:
             '        val primaryDns = intent?.getStringExtra(EXTRA_PRIMARY_DNS) ?: "8.8.8.8"' \
             '        val secondaryDns = intent?.getStringExtra(EXTRA_SECONDARY_DNS) ?: "8.8.4.4"' \
             '        startVpn(primaryDns, secondaryDns)' \
-            '        return START_STICKY' \
+            '        return START_NOT_STICKY' \
+            '    }' \
+            '' \
+            '    override fun onTaskRemoved(rootIntent: Intent?) {' \
+            '        stopVpn()' \
+            '        stopSelf()' \
+            '        super.onTaskRemoved(rootIntent)' \
             '    }' \
             '' \
             '    private fun startVpn(primaryDns: String, secondaryDns: String) {' \
-            '        if (vpnInterface != null) return' \
+            '        stopVpn()' \
             '        try {' \
             '            val builder = Builder()' \
             '                .setSession("UltraBoost Red DNS")' \
@@ -276,6 +283,7 @@ jobs:
             'class MainActivity : ComponentActivity() {' \
             '    private var pendingDnsPreset: DnsPreset? = null' \
             '    private var onDnsConnectedCallback: ((Boolean) -> Unit)? = null' \
+            '    private var resetAllModulesCallback: (() -> Unit)? = null' \
             '' \
             '    private val vpnPermissionLauncher = registerForActivityResult(' \
             '        ActivityResultContracts.StartActivityForResult()' \
@@ -295,6 +303,7 @@ jobs:
             '        try {' \
             '            setContent {' \
             '                UltraBoostEntryHost(' \
+            '                    onRegisterReset = { resetFn -> resetAllModulesCallback = resetFn },' \
             '                    onToggleDns = { preset, currentlyConnected, onResult ->' \
             '                        if (currentlyConnected) {' \
             '                            stopDnsService()' \
@@ -318,6 +327,23 @@ jobs:
             '        }' \
             '    }' \
             '' \
+            '    override fun onStop() {' \
+            '        if (isFinishing) {' \
+            '            autoStopOnExit()' \
+            '        }' \
+            '        super.onStop()' \
+            '    }' \
+            '' \
+            '    override fun onDestroy() {' \
+            '        autoStopOnExit()' \
+            '        super.onDestroy()' \
+            '    }' \
+            '' \
+            '    private fun autoStopOnExit() {' \
+            '        stopDnsService()' \
+            '        resetAllModulesCallback?.invoke()' \
+            '    }' \
+            '' \
             '    private fun launchDnsService(preset: DnsPreset) {' \
             '        try {' \
             '            val intent = Intent(this, DnsBoostVpnService::class.java).apply {' \
@@ -335,6 +361,7 @@ jobs:
             '                action = DnsBoostVpnService.ACTION_STOP' \
             '            }' \
             '            startService(intent)' \
+            '            stopService(Intent(this, DnsBoostVpnService::class.java))' \
             '        } catch (_: Exception) {}' \
             '    }' \
             '}' \
@@ -488,6 +515,7 @@ jobs:
             '' \
             '@Composable' \
             'fun UltraBoostEntryHost(' \
+            '    onRegisterReset: ((() -> Unit) -> Unit),' \
             '    onToggleDns: (DnsPreset, Boolean, (Boolean) -> Unit) -> Unit' \
             ') {' \
             '    var showSplash by remember { mutableStateOf(true) }' \
@@ -507,7 +535,10 @@ jobs:
             '    if (showSplash) {' \
             '        RedSplashIntroScreen(progress = animatedBarProgress)' \
             '    } else {' \
-            '        RedGameBoosterProScreen(onToggleDns = onToggleDns)' \
+            '        RedGameBoosterProScreen(' \
+            '            onRegisterReset = onRegisterReset,' \
+            '            onToggleDns = onToggleDns' \
+            '        )' \
             '    }' \
             '}' \
             '' \
@@ -606,6 +637,7 @@ jobs:
             '' \
             '@Composable' \
             'fun RedGameBoosterProScreen(' \
+            '    onRegisterReset: ((() -> Unit) -> Unit),' \
             '    onToggleDns: (DnsPreset, Boolean, (Boolean) -> Unit) -> Unit' \
             ') {' \
             '    val context = LocalContext.current' \
@@ -630,24 +662,10 @@ jobs:
             '    var pauseSync by remember { mutableStateOf(true) }' \
             '    var boostOnLaunch by remember { mutableStateOf(true) }' \
             '    var boostStrength by remember { mutableStateOf("Aggressive") }' \
-            '    var statusBanner by remember { mutableStateOf("v1.8.0-REDNEON READY") }' \
+            '    var statusBanner by remember { mutableStateOf("v1.9.0-REDNEON READY") }' \
             '' \
             '    var cacheReport by remember { mutableStateOf(scanCacheStorage(context)) }' \
             '    var lastCleanReport by remember { mutableStateOf("Cache auto-clean is STOPPED (Blue Neon)") }' \
-            '' \
-            '    LaunchedEffect(autoCleanCache) {' \
-            '        if (!autoCleanCache) {' \
-            '            lastCleanReport = "Cache auto-clean is STOPPED (Blue Neon)"' \
-            '            return@LaunchedEffect' \
-            '        }' \
-            '        val report = cleanCacheStorage(context)' \
-            '        cacheReport = scanCacheStorage(context)' \
-            '        telemetry = readTelemetry(context)' \
-            '        lastCleanReport = "Auto-clean STARTED (Red Neon): $report"' \
-            '    }' \
-            '' \
-            '    val killTargets = remember { mutableStateListOf("Free Fire", "TikTok Lite", "Background Cache", "Idle Tasks") }' \
-            '    var newTargetName by remember { mutableStateOf("") }' \
             '' \
             '    val dnsList = remember {' \
             '        listOf(' \
@@ -674,6 +692,30 @@ jobs:
             '    var pingSuccessCount by remember { mutableStateOf(0) }' \
             '    var pingFailCount by remember { mutableStateOf(0) }' \
             '    var pingLogLine by remember { mutableStateOf("Network Pinger stopped (Blue Neon)") }' \
+            '' \
+            '    DisposableEffect(Unit) {' \
+            '        onRegisterReset {' \
+            '            pingerRunning = false' \
+            '            dnsConnected = false' \
+            '            autoCleanCache = false' \
+            '            turboModeActive = false' \
+            '        }' \
+            '        onDispose { }' \
+            '    }' \
+            '' \
+            '    LaunchedEffect(autoCleanCache) {' \
+            '        if (!autoCleanCache) {' \
+            '            lastCleanReport = "Cache auto-clean is STOPPED (Blue Neon)"' \
+            '            return@LaunchedEffect' \
+            '        }' \
+            '        val report = cleanCacheStorage(context)' \
+            '        cacheReport = scanCacheStorage(context)' \
+            '        telemetry = readTelemetry(context)' \
+            '        lastCleanReport = "Auto-clean STARTED (Red Neon): $report"' \
+            '    }' \
+            '' \
+            '    val killTargets = remember { mutableStateListOf("Free Fire", "TikTok Lite", "Background Cache", "Idle Tasks") }' \
+            '    var newTargetName by remember { mutableStateOf("") }' \
             '' \
             '    LaunchedEffect(pingerRunning, pingTargetHost) {' \
             '        if (!pingerRunning) return@LaunchedEffect' \
@@ -1161,7 +1203,7 @@ jobs:
             '            ) { Text("UltraBoost App Info", color = Color.White) }' \
             '        }' \
             '' \
-            '        // Bottom 4-Button Dock (2nd photo style)' \
+            '        // Bottom 4-Button Dock' \
             '        Surface(' \
             '            modifier = Modifier' \
             '                .align(Alignment.BottomCenter)' \
