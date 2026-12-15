@@ -73,8 +73,8 @@ jobs:
                   applicationId = "com.ultraboost.pro"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 24
-                  versionName = "2.4.0-WRAPPER-REAL"
+                  versionCode = 27
+                  versionName = "2.7.0-PERSIST-UNTIL-STOP"
               }
 
               buildTypes {
@@ -154,7 +154,7 @@ jobs:
                       android:name=".DnsBoostVpnService"
                       android:exported="false"
                       android:permission="android.permission.BIND_VPN_SERVICE"
-                      android:stopWithTask="true">
+                      android:stopWithTask="false">
                       <intent-filter>
                           <action android:name="android.net.VpnService" />
                       </intent-filter>
@@ -167,6 +167,7 @@ jobs:
           cat << 'EOF' > app/src/main/java/com/ultraboost/pro/DnsBoostVpnService.kt
           package com.ultraboost.pro
 
+          import android.content.Context
           import android.content.Intent
           import android.net.VpnService
           import android.os.ParcelFileDescriptor
@@ -182,21 +183,15 @@ jobs:
                       return START_NOT_STICKY
                   }
 
-                  val primaryDns = intent?.getStringExtra(EXTRA_PRIMARY_DNS) ?: "8.8.8.8"
-                  val secondaryDns = intent?.getStringExtra(EXTRA_SECONDARY_DNS) ?: "8.8.4.4"
+                  val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                  val primaryDns = intent?.getStringExtra(EXTRA_PRIMARY_DNS)
+                      ?: prefs.getString(KEY_DNS_PRIMARY, "8.8.8.8")
+                      ?: "8.8.8.8"
+                  val secondaryDns = intent?.getStringExtra(EXTRA_SECONDARY_DNS)
+                      ?: prefs.getString(KEY_DNS_SECONDARY, "8.8.4.4")
+                      ?: "8.8.4.4"
                   openVpnSession(primaryDns, secondaryDns)
-                  return START_NOT_STICKY
-              }
-
-              override fun onTaskRemoved(rootIntent: Intent?) {
-                  closeVpnSession()
-                  stopSelf()
-                  super.onTaskRemoved(rootIntent)
-              }
-
-              override fun onDestroy() {
-                  closeVpnSession()
-                  super.onDestroy()
+                  return START_STICKY
               }
 
               private fun openVpnSession(primaryDns: String, secondaryDns: String) {
@@ -221,6 +216,10 @@ jobs:
               }
 
               companion object {
+                  const val PREFS_NAME = "ultraboost_prefs"
+                  const val KEY_DNS_ACTIVE = "dns_active"
+                  const val KEY_DNS_PRIMARY = "dns_primary"
+                  const val KEY_DNS_SECONDARY = "dns_secondary"
                   const val ACTION_START = "com.ultraboost.pro.action.START_DNS"
                   const val ACTION_STOP = "com.ultraboost.pro.action.STOP_DNS"
                   const val EXTRA_PRIMARY_DNS = "extra_primary_dns"
@@ -280,6 +279,14 @@ jobs:
           import kotlinx.coroutines.launch
           import kotlinx.coroutines.withContext
 
+          enum class AppPage(val label: String) {
+              HOME("HOME"),
+              PINGER("PINGER"),
+              DNS("DNS"),
+              CACHE("CACHE"),
+              BOOSTER("BOOST")
+          }
+
           data class DnsPreset(
               val name: String,
               val primary: String,
@@ -309,16 +316,17 @@ jobs:
 
               private var pendingDnsPreset: DnsPreset? = null
               private var onDnsConnectedCallback: ((Boolean) -> Unit)? = null
-              private var onResetUiCallback: (() -> Unit)? = null
 
               private val vpnPermissionLauncher = registerForActivityResult(
                   ActivityResultContracts.StartActivityForResult()
               ) { result ->
                   val preset = pendingDnsPreset
                   if (result.resultCode == RESULT_OK && preset != null) {
+                      saveDnsState(true, preset)
                       startDnsVpn(preset)
                       onDnsConnectedCallback?.invoke(true)
                   } else {
+                      saveDnsState(false, preset)
                       onDnsConnectedCallback?.invoke(false)
                       Toast.makeText(this, "VPN permission required for DNS", Toast.LENGTH_SHORT).show()
                   }
@@ -326,13 +334,20 @@ jobs:
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-                  stopDnsVpn()
+                  val prefs = getSharedPreferences(DnsBoostVpnService.PREFS_NAME, Context.MODE_PRIVATE)
+                  if (prefs.getBoolean(DnsBoostVpnService.KEY_DNS_ACTIVE, false)) {
+                      val savedPreset = DnsPreset(
+                          name = prefs.getString("dns_name", "Google DNS") ?: "Google DNS",
+                          primary = prefs.getString(DnsBoostVpnService.KEY_DNS_PRIMARY, "8.8.8.8") ?: "8.8.8.8",
+                          secondary = prefs.getString(DnsBoostVpnService.KEY_DNS_SECONDARY, "8.8.4.4") ?: "8.8.4.4"
+                      )
+                      startDnsVpn(savedPreset)
+                  }
                   setContent {
                       UltraBoostRoot(
-                          onRegisterReset = { callback -> onResetUiCallback = callback },
-                          onForceStopAll = { stopAllActiveModules() },
                           onToggleDns = { preset, isConnected, onResult ->
                               if (isConnected) {
+                                  saveDnsState(false, preset)
                                   stopDnsVpn()
                                   onResult(false)
                               } else {
@@ -342,12 +357,26 @@ jobs:
                                       onDnsConnectedCallback = onResult
                                       vpnPermissionLauncher.launch(prepareIntent)
                                   } else {
+                                      saveDnsState(true, preset)
                                       startDnsVpn(preset)
                                       onResult(true)
                                   }
                               }
                           }
                       )
+                  }
+              }
+
+              private fun saveDnsState(active: Boolean, preset: DnsPreset?) {
+                  val prefs = getSharedPreferences(DnsBoostVpnService.PREFS_NAME, Context.MODE_PRIVATE)
+                  prefs.edit().apply {
+                      putBoolean(DnsBoostVpnService.KEY_DNS_ACTIVE, active)
+                      if (preset != null) {
+                          putString("dns_name", preset.name)
+                          putString(DnsBoostVpnService.KEY_DNS_PRIMARY, preset.primary)
+                          putString(DnsBoostVpnService.KEY_DNS_SECONDARY, preset.secondary)
+                      }
+                      apply()
                   }
               }
 
@@ -372,23 +401,6 @@ jobs:
                       stopService(Intent(this, DnsBoostVpnService::class.java))
                   } catch (_: Exception) {
                   }
-              }
-
-              private fun stopAllActiveModules() {
-                  stopDnsVpn()
-                  onResetUiCallback?.invoke()
-              }
-
-              override fun onStop() {
-                  stopDnsVpn()
-                  onResetUiCallback?.invoke()
-                  super.onStop()
-              }
-
-              override fun onDestroy() {
-                  stopDnsVpn()
-                  onResetUiCallback?.invoke()
-                  super.onDestroy()
               }
           }
 
@@ -541,8 +553,6 @@ jobs:
 
           @Composable
           fun UltraBoostRoot(
-              onRegisterReset: ((() -> Unit) -> Unit),
-              onForceStopAll: () -> Unit,
               onToggleDns: (DnsPreset, Boolean, (Boolean) -> Unit) -> Unit
           ) {
               var showIntro by remember { mutableStateOf(true) }
@@ -562,11 +572,7 @@ jobs:
               if (showIntro) {
                   RedBlackIntroScreen(progress = barProgress)
               } else {
-                  UltraBoostDashboardScreen(
-                      onRegisterReset = onRegisterReset,
-                      onForceStopAll = onForceStopAll,
-                      onToggleDns = onToggleDns
-                  )
+                  UltraBoostDashboardScreen(onToggleDns = onToggleDns)
               }
           }
 
@@ -665,11 +671,12 @@ jobs:
 
           @Composable
           private fun UltraBoostDashboardScreen(
-              onRegisterReset: ((() -> Unit) -> Unit),
-              onForceStopAll: () -> Unit,
               onToggleDns: (DnsPreset, Boolean, (Boolean) -> Unit) -> Unit
           ) {
               val context = LocalContext.current
+              val prefs = remember {
+                  context.getSharedPreferences(DnsBoostVpnService.PREFS_NAME, Context.MODE_PRIVATE)
+              }
               val scope = rememberCoroutineScope()
               val scrollState = rememberScrollState()
 
@@ -683,16 +690,17 @@ jobs:
               val borderDark = Color(0xFF232834)
               val textMuted = Color(0xFF9CA3AF)
 
+              var currentPage by remember { mutableStateOf(AppPage.HOME) }
               var telemetry by remember { mutableStateOf(readTelemetry(context)) }
-              var turboModeActive by remember { mutableStateOf(false) }
+              var turboModeActive by remember { mutableStateOf(prefs.getBoolean("turbo_active", false)) }
               var autoBoost by remember { mutableStateOf(true) }
-              var autoCleanCache by remember { mutableStateOf(false) }
-              var autoStopOnCut by remember { mutableStateOf(true) }
+              var autoCleanCache by remember { mutableStateOf(prefs.getBoolean("auto_cache_active", false)) }
+              var autoStopOnCut by remember { mutableStateOf(false) }
               var dndOnGame by remember { mutableStateOf(true) }
               var pauseSync by remember { mutableStateOf(true) }
               var boostOnLaunch by remember { mutableStateOf(true) }
               var boostStrength by remember { mutableStateOf("Aggressive") }
-              var statusBanner by remember { mutableStateOf("v2.4.0-WRAPPER-REAL • AUTO-STOP ON CUT") }
+              var statusBanner by remember { mutableStateOf("v2.7.0 • STAYS ON UNTIL MANUAL STOP") }
 
               var cacheReport by remember { mutableStateOf(scanCacheStorage(context)) }
               var lastCleanReport by remember { mutableStateOf("Cache auto-clean is STOPPED (Blue Neon)") }
@@ -706,16 +714,18 @@ jobs:
                       DnsPreset("OpenDNS", "208.67.222.222", "208.67.220.220")
                   )
               }
-              var selectedDnsIndex by remember { mutableStateOf(0) }
-              var dnsConnected by remember { mutableStateOf(false) }
+              val savedDnsName = prefs.getString("dns_name", "Google DNS") ?: "Google DNS"
+              val initialDnsIdx = dnsList.indexOfFirst { it.name == savedDnsName }.takeIf { it >= 0 } ?: 0
+              var selectedDnsIndex by remember { mutableStateOf(initialDnsIdx) }
+              var dnsConnected by remember { mutableStateOf(prefs.getBoolean(DnsBoostVpnService.KEY_DNS_ACTIVE, false)) }
               var scanningDns by remember { mutableStateOf(false) }
               var dnsScanStatus by remember { mutableStateOf("Scan DNS servers for lowest ping") }
               val dnsPings = remember { mutableStateMapOf<String, String>() }
               val currentDns = dnsList[selectedDnsIndex]
 
               val pingTargets = remember { listOf("1.1.1.1", "8.8.8.8", "8.8.4.4", "9.9.9.9") }
-              var pingTargetHost by remember { mutableStateOf("1.1.1.1") }
-              var pingerRunning by remember { mutableStateOf(false) }
+              var pingTargetHost by remember { mutableStateOf(prefs.getString("pinger_host", "1.1.1.1") ?: "1.1.1.1") }
+              var pingerRunning by remember { mutableStateOf(prefs.getBoolean("pinger_active", false)) }
               var latestPingText by remember { mutableStateOf("-- ms") }
               var minPingMs by remember { mutableStateOf<Long?>(null) }
               var avgPingMs by remember { mutableStateOf<Long?>(null) }
@@ -723,19 +733,14 @@ jobs:
               var pingFailCount by remember { mutableStateOf(0) }
               var pingLogLine by remember { mutableStateOf("Network Pinger stopped (Blue Neon)") }
 
-              DisposableEffect(Unit) {
-                  onRegisterReset {
-                      pingerRunning = false
-                      dnsConnected = false
-                      autoCleanCache = false
-                      turboModeActive = false
-                      latestPingText = "-- ms"
-                      statusBanner = "ALL STOPPED ON EXIT (BLUE NEON)"
-                  }
-                  onDispose { }
+              LaunchedEffect(currentPage) {
+                  scrollState.scrollTo(0)
+                  telemetry = readTelemetry(context)
+                  cacheReport = scanCacheStorage(context)
               }
 
               LaunchedEffect(autoCleanCache) {
+                  prefs.edit().putBoolean("auto_cache_active", autoCleanCache).apply()
                   if (!autoCleanCache) {
                       lastCleanReport = "Cache auto-clean is STOPPED (Blue Neon)"
                       return@LaunchedEffect
@@ -743,13 +748,17 @@ jobs:
                   val report = cleanCacheStorage(context)
                   cacheReport = scanCacheStorage(context)
                   telemetry = readTelemetry(context)
-                  lastCleanReport = "Auto-clean STARTED (Red Neon): $report"
+                  lastCleanReport = "Auto-clean ON (Red Neon): $report"
               }
 
               val killTargets = remember { mutableStateListOf("Free Fire", "TikTok Lite", "Background Cache", "Idle Tasks") }
               var newTargetName by remember { mutableStateOf("") }
 
               LaunchedEffect(pingerRunning, pingTargetHost) {
+                  prefs.edit()
+                      .putBoolean("pinger_active", pingerRunning)
+                      .putString("pinger_host", pingTargetHost.trim().ifEmpty { "1.1.1.1" })
+                      .apply()
                   if (!pingerRunning) return@LaunchedEffect
                   var totalMs = 0L
                   var okSamples = 0
@@ -760,6 +769,7 @@ jobs:
                   while (pingerRunning) {
                       val host = pingTargetHost.trim().ifEmpty { "1.1.1.1" }
                       val rtt = measureTcpPingMs(host, port = 53, timeoutMs = 1200)
+                      if (!pingerRunning) break
                       if (rtt != null) {
                           okSamples++
                           pingSuccessCount++
@@ -776,6 +786,41 @@ jobs:
                       }
                       delay(1000L)
                   }
+              }
+
+              fun togglePinger() {
+                  pingerRunning = !pingerRunning
+                  prefs.edit().putBoolean("pinger_active", pingerRunning).apply()
+                  pingLogLine = if (pingerRunning) {
+                      "Pinger ON -> ${pingTargetHost.trim().ifEmpty { "1.1.1.1" }}"
+                  } else {
+                      "Network Pinger stopped by user (Blue Neon)"
+                  }
+              }
+
+              fun toggleDns() {
+                  onToggleDns(currentDns, dnsConnected) { connected ->
+                      dnsConnected = connected
+                      statusBanner = if (connected) "DNS ON: ${currentDns.name}" else "DNS STOPPED BY USER"
+                  }
+              }
+
+              fun stopAllManually() {
+                  pingerRunning = false
+                  autoCleanCache = false
+                  turboModeActive = false
+                  prefs.edit()
+                      .putBoolean("pinger_active", false)
+                      .putBoolean("auto_cache_active", false)
+                      .putBoolean("turbo_active", false)
+                      .apply()
+                  if (dnsConnected) {
+                      onToggleDns(currentDns, true) { connected ->
+                          dnsConnected = connected
+                      }
+                  }
+                  latestPingText = "-- ms"
+                  statusBanner = "ALL STOPPED MANUALLY (BLUE NEON)"
               }
 
               fun performBoost(reason: String = "ULTRA BOOST") {
@@ -825,7 +870,7 @@ jobs:
                       modifier = Modifier
                           .fillMaxSize()
                           .verticalScroll(scrollState)
-                          .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
+                          .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 148.dp),
                       verticalArrangement = Arrangement.spacedBy(14.dp)
                   ) {
                       Row(
@@ -841,7 +886,12 @@ jobs:
                                   Text("UB", color = redNeon, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                               }
                               Column {
-                                  Text("UltraBoost Pro", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                  Text(
+                                      text = if (currentPage == AppPage.HOME) "UltraBoost Pro" else "UltraBoost • ${currentPage.label}",
+                                      color = Color.White,
+                                      fontSize = 20.sp,
+                                      fontWeight = FontWeight.Bold
+                                  )
                                   Text(statusBanner, color = redNeon, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                               }
                           }
@@ -850,7 +900,7 @@ jobs:
                                   .clip(RoundedCornerShape(10.dp))
                                   .background(cardBg)
                                   .clickable {
-                                      onForceStopAll()
+                                      stopAllManually()
                                       cacheReport = scanCacheStorage(context)
                                       telemetry = readTelemetry(context)
                                   }
@@ -860,320 +910,268 @@ jobs:
                           }
                       }
 
-                      Surface(
-                          modifier = Modifier.fillMaxWidth(),
-                          shape = RoundedCornerShape(18.dp),
-                          color = cardBg,
-                          border = BorderStroke(1.dp, borderDark)
-                      ) {
-                          Column(
-                              modifier = Modifier.padding(16.dp),
-                              horizontalAlignment = Alignment.CenterHorizontally,
-                              verticalArrangement = Arrangement.spacedBy(14.dp)
+                      if (currentPage == AppPage.HOME) {
+                          Surface(
+                              modifier = Modifier.fillMaxWidth(),
+                              shape = RoundedCornerShape(18.dp),
+                              color = cardBg,
+                              border = BorderStroke(1.dp, borderDark)
                           ) {
-                              Text("CONTROL BOARD", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                  RingStat("${telemetry.cpuCores}C", "CPU", blueNeon)
-                                  RingStat("${telemetry.ramUsedPercent}%", "RAM", redNeon)
-                                  RingStat("${telemetry.storageUsedPercent}%", "STORAGE", blueNeon)
+                              Column(
+                                  modifier = Modifier.padding(16.dp),
+                                  horizontalAlignment = Alignment.CenterHorizontally,
+                                  verticalArrangement = Arrangement.spacedBy(14.dp)
+                              ) {
+                                  Text("CONTROL BOARD", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                      RingStat("${telemetry.cpuCores}C", "CPU", blueNeon)
+                                      RingStat("${telemetry.ramUsedPercent}%", "RAM", redNeon)
+                                      RingStat("${telemetry.storageUsedPercent}%", "STORAGE", blueNeon)
+                                  }
+                                  HorizontalDivider(color = borderDark)
+                                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                      MiniMetric("PINGER", if (pingerRunning) latestPingText else "OFF", if (pingerRunning) redNeon else blueNeon)
+                                      MiniMetric("TEMP", telemetry.tempText, redNeon)
+                                      MiniMetric("NETWORK", telemetry.networkType, blueNeon)
+                                  }
+                                  Text(
+                                      "${telemetry.ramSummary}  •  ${telemetry.storageFreeText}  •  Bat ${telemetry.batteryText}",
+                                      color = textMuted,
+                                      fontSize = 11.sp
+                                  )
                               }
-                              HorizontalDivider(color = borderDark)
-                              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                  MiniMetric("PINGER", if (pingerRunning) latestPingText else "OFF", if (pingerRunning) redNeon else blueNeon)
-                                  MiniMetric("TEMP", telemetry.tempText, redNeon)
-                                  MiniMetric("NETWORK", telemetry.networkType, blueNeon)
-                              }
-                              Text(
-                                  "${telemetry.ramSummary}  •  ${telemetry.storageFreeText}  •  Bat ${telemetry.batteryText}",
-                                  color = textMuted,
-                                  fontSize = 11.sp
+                          }
+
+                          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                              PowerModuleCard(
+                                  modifier = Modifier.weight(1f),
+                                  title = "NETWORK PINGER",
+                                  subtitle = if (pingerRunning) "ON: $latestPingText" else "Tap title -> Page",
+                                  actionLabel = if (pingerRunning) "STOP" else "START",
+                                  isStarted = pingerRunning,
+                                  redNeon = redNeon,
+                                  redSoft = redSoft,
+                                  blueNeon = blueNeon,
+                                  blueSoft = blueSoft,
+                                  cardBg = cardBg,
+                                  onPowerClick = { togglePinger() },
+                                  onOpenPage = { currentPage = AppPage.PINGER }
+                              )
+
+                              PowerModuleCard(
+                                  modifier = Modifier.weight(1f),
+                                  title = "DNS TURBO",
+                                  subtitle = if (dnsConnected) "ON: ${currentDns.name}" else "Tap title -> Page",
+                                  actionLabel = if (dnsConnected) "STOP" else "START",
+                                  isStarted = dnsConnected,
+                                  redNeon = redNeon,
+                                  redSoft = redSoft,
+                                  blueNeon = blueNeon,
+                                  blueSoft = blueSoft,
+                                  cardBg = cardBg,
+                                  onPowerClick = { toggleDns() },
+                                  onOpenPage = { currentPage = AppPage.DNS }
+                              )
+                          }
+
+                          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                              PowerModuleCard(
+                                  modifier = Modifier.weight(1f),
+                                  title = "AUTO CACHE",
+                                  subtitle = if (autoCleanCache) "ON: Auto Active" else "Tap title -> Page",
+                                  actionLabel = if (autoCleanCache) "STOP" else "START",
+                                  isStarted = autoCleanCache,
+                                  redNeon = redNeon,
+                                  redSoft = redSoft,
+                                  blueNeon = blueNeon,
+                                  blueSoft = blueSoft,
+                                  cardBg = cardBg,
+                                  onPowerClick = { autoCleanCache = !autoCleanCache },
+                                  onOpenPage = { currentPage = AppPage.CACHE }
+                              )
+
+                              PowerModuleCard(
+                                  modifier = Modifier.weight(1f),
+                                  title = "GAME BOOSTER",
+                                  subtitle = if (turboModeActive) "ON: Turbo Active" else "Tap title -> Page",
+                                  actionLabel = if (turboModeActive) "STOP" else "START",
+                                  isStarted = turboModeActive,
+                                  redNeon = redNeon,
+                                  redSoft = redSoft,
+                                  blueNeon = blueNeon,
+                                  blueSoft = blueSoft,
+                                  cardBg = cardBg,
+                                  onPowerClick = {
+                                      turboModeActive = !turboModeActive
+                                      prefs.edit().putBoolean("turbo_active", turboModeActive).apply()
+                                      if (turboModeActive) performBoost("GAME TURBO")
+                                  },
+                                  onOpenPage = { currentPage = AppPage.BOOSTER }
                               )
                           }
                       }
 
-                      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                          PowerModuleCard(
-                              modifier = Modifier.weight(1f),
-                              title = "NETWORK PINGER",
-                              subtitle = if (pingerRunning) latestPingText else "Stopped (Blue)",
-                              actionLabel = if (pingerRunning) "STOP" else "START",
-                              isStarted = pingerRunning,
-                              redNeon = redNeon,
-                              redSoft = redSoft,
-                              blueNeon = blueNeon,
-                              blueSoft = blueSoft,
-                              cardBg = cardBg,
-                              onClick = {
-                                  pingerRunning = !pingerRunning
-                                  pingLogLine = if (pingerRunning) {
-                                      "Pinger started -> ${pingTargetHost.trim().ifEmpty { "1.1.1.1" }}"
-                                  } else {
-                                      "Network Pinger stopped (Blue Neon)"
-                                  }
-                              }
-                          )
-
-                          PowerModuleCard(
-                              modifier = Modifier.weight(1f),
-                              title = "DNS TURBO",
-                              subtitle = if (dnsConnected) currentDns.name else "Stopped (Blue)",
-                              actionLabel = if (dnsConnected) "STOP" else "START",
-                              isStarted = dnsConnected,
-                              redNeon = redNeon,
-                              redSoft = redSoft,
-                              blueNeon = blueNeon,
-                              blueSoft = blueSoft,
-                              cardBg = cardBg,
-                              onClick = {
-                                  onToggleDns(currentDns, dnsConnected) { connected ->
-                                      dnsConnected = connected
-                                      statusBanner = if (connected) "DNS STARTED: ${currentDns.name}" else "DNS STOPPED"
-                                  }
-                              }
-                          )
-                      }
-
-                      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                          PowerModuleCard(
-                              modifier = Modifier.weight(1f),
-                              title = "AUTO CACHE",
-                              subtitle = if (autoCleanCache) "Auto Active" else "Stopped (Blue)",
-                              actionLabel = if (autoCleanCache) "STOP" else "START",
-                              isStarted = autoCleanCache,
-                              redNeon = redNeon,
-                              redSoft = redSoft,
-                              blueNeon = blueNeon,
-                              blueSoft = blueSoft,
-                              cardBg = cardBg,
-                              onClick = { autoCleanCache = !autoCleanCache }
-                          )
-
-                          PowerModuleCard(
-                              modifier = Modifier.weight(1f),
-                              title = "GAME BOOSTER",
-                              subtitle = if (turboModeActive) "Turbo Active" else "Stopped (Blue)",
-                              actionLabel = if (turboModeActive) "STOP" else "START",
-                              isStarted = turboModeActive,
-                              redNeon = redNeon,
-                              redSoft = redSoft,
-                              blueNeon = blueNeon,
-                              blueSoft = blueSoft,
-                              cardBg = cardBg,
-                              onClick = {
-                                  turboModeActive = !turboModeActive
-                                  if (turboModeActive) performBoost("GAME TURBO")
-                              }
-                          )
-                      }
-
-                      Surface(
-                          modifier = Modifier.fillMaxWidth(),
-                          shape = RoundedCornerShape(18.dp),
-                          color = cardBg,
-                          border = BorderStroke(1.dp, if (pingerRunning) redNeon else blueNeon.copy(alpha = 0.35f))
-                      ) {
-                          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                              Text(
-                                  "NETWORK PINGER MONITOR",
-                                  color = if (pingerRunning) redNeon else blueNeon,
-                                  fontSize = 14.sp,
-                                  fontWeight = FontWeight.Bold
-                              )
-                              OutlinedTextField(
-                                  value = pingTargetHost,
-                                  onValueChange = { pingTargetHost = it },
-                                  label = { Text("Target Host / IP", color = textMuted, fontSize = 11.sp) },
-                                  singleLine = true,
-                                  modifier = Modifier.fillMaxWidth(),
-                                  colors = OutlinedTextFieldDefaults.colors(
-                                      focusedTextColor = Color.White,
-                                      unfocusedTextColor = Color.White,
-                                      focusedBorderColor = if (pingerRunning) redNeon else blueNeon,
-                                      unfocusedBorderColor = borderDark
-                                  )
-                              )
-                              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                  pingTargets.forEach { hostOption ->
-                                      val activeHost = pingTargetHost == hostOption
-                                      Box(
-                                          modifier = Modifier
-                                              .weight(1f)
-                                              .clip(RoundedCornerShape(8.dp))
-                                              .background(if (activeHost) (if (pingerRunning) redNeon else blueNeon) else innerBg)
-                                              .clickable { pingTargetHost = hostOption }
-                                              .padding(vertical = 8.dp),
-                                          contentAlignment = Alignment.Center
-                                      ) {
-                                          Text(
-                                              text = hostOption,
-                                              color = if (activeHost) Color.Black else textMuted,
-                                              fontSize = 10.sp,
-                                              fontWeight = FontWeight.Bold,
-                                              maxLines = 1
+                      if (currentPage == AppPage.PINGER) {
+                          Surface(
+                              modifier = Modifier.fillMaxWidth(),
+                              shape = RoundedCornerShape(18.dp),
+                              color = cardBg,
+                              border = BorderStroke(1.5.dp, if (pingerRunning) redNeon else blueNeon)
+                          ) {
+                              Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                  Row(
+                                      modifier = Modifier.fillMaxWidth(),
+                                      horizontalArrangement = Arrangement.SpaceBetween,
+                                      verticalAlignment = Alignment.CenterVertically
+                                  ) {
+                                      Text(
+                                          "NETWORK PINGER PAGE",
+                                          color = if (pingerRunning) redNeon else blueNeon,
+                                          fontSize = 15.sp,
+                                          fontWeight = FontWeight.ExtraBold
+                                      )
+                                      Button(
+                                          onClick = { togglePinger() },
+                                          shape = RoundedCornerShape(10.dp),
+                                          colors = ButtonDefaults.buttonColors(
+                                              containerColor = if (pingerRunning) redNeon else blueNeon,
+                                              contentColor = Color.Black
                                           )
+                                      ) {
+                                          Text(if (pingerRunning) "STOP" else "START", fontWeight = FontWeight.ExtraBold)
                                       }
                                   }
-                              }
-                              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                  Text("Latest: $latestPingText", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                  Text(
-                                      "Min: ${minPingMs?.let { "${it}ms" } ?: "--"}",
-                                      color = if (pingerRunning) redNeon else blueNeon,
-                                      fontSize = 12.sp,
-                                      fontWeight = FontWeight.Bold
+
+                                  OutlinedTextField(
+                                      value = pingTargetHost,
+                                      onValueChange = { pingTargetHost = it },
+                                      label = { Text("Target Host / IP", color = textMuted, fontSize = 11.sp) },
+                                      singleLine = true,
+                                      modifier = Modifier.fillMaxWidth(),
+                                      colors = OutlinedTextFieldDefaults.colors(
+                                          focusedTextColor = Color.White,
+                                          unfocusedTextColor = Color.White,
+                                          focusedBorderColor = if (pingerRunning) redNeon else blueNeon,
+                                          unfocusedBorderColor = borderDark
+                                      )
                                   )
-                                  Text(
-                                      "Avg: ${avgPingMs?.let { "${it}ms" } ?: "--"}",
-                                      color = Color(0xFF22C55E),
-                                      fontSize = 12.sp,
-                                      fontWeight = FontWeight.Bold
-                                  )
+
+                                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                      pingTargets.forEach { hostOption ->
+                                          val activeHost = pingTargetHost == hostOption
+                                          Box(
+                                              modifier = Modifier
+                                                  .weight(1f)
+                                                  .clip(RoundedCornerShape(8.dp))
+                                                  .background(if (activeHost) (if (pingerRunning) redNeon else blueNeon) else innerBg)
+                                                  .clickable { pingTargetHost = hostOption }
+                                                  .padding(vertical = 8.dp),
+                                              contentAlignment = Alignment.Center
+                                          ) {
+                                              Text(
+                                                  text = hostOption,
+                                                  color = if (activeHost) Color.Black else textMuted,
+                                                  fontSize = 10.sp,
+                                                  fontWeight = FontWeight.Bold,
+                                                  maxLines = 1
+                                              )
+                                          }
+                                      }
+                                  }
+
+                                  HorizontalDivider(color = borderDark)
+                                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                      MiniMetric("LATEST", latestPingText, Color.White)
+                                      MiniMetric("MIN", minPingMs?.let { "${it}ms" } ?: "--", if (pingerRunning) redNeon else blueNeon)
+                                      MiniMetric("AVG", avgPingMs?.let { "${it}ms" } ?: "--", Color(0xFF22C55E))
+                                  }
+                                  Text("Status: $pingLogLine", color = Color.White, fontSize = 12.sp)
+                                  Text("Packets OK: $pingSuccessCount  •  Failed: $pingFailCount  •  Net: ${telemetry.networkType}", color = textMuted, fontSize = 11.sp)
                               }
-                              Text("$pingLogLine  •  OK:$pingSuccessCount / Fail:$pingFailCount", color = textMuted, fontSize = 11.sp)
                           }
                       }
 
-                      Surface(
-                          modifier = Modifier.fillMaxWidth(),
-                          shape = RoundedCornerShape(18.dp),
-                          color = cardBg,
-                          border = BorderStroke(1.dp, if (dnsConnected) redNeon else blueNeon.copy(alpha = 0.35f))
-                      ) {
-                          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                              Text(
-                                  "DNS COLLECTION & SCANNER",
-                                  color = if (dnsConnected) redNeon else blueNeon,
-                                  fontSize = 14.sp,
-                                  fontWeight = FontWeight.Bold
-                              )
-                              Text(dnsScanStatus, color = Color.White, fontSize = 12.sp)
-                              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                  Button(
-                                      onClick = { scanDnsServers() },
-                                      enabled = !scanningDns,
-                                      modifier = Modifier.weight(1f),
-                                      shape = RoundedCornerShape(10.dp),
-                                      colors = ButtonDefaults.buttonColors(
-                                          containerColor = if (dnsConnected) redNeon else blueNeon,
-                                          contentColor = Color.Black
-                                      )
-                                  ) {
-                                      Text(if (scanningDns) "SCANNING..." else "SCAN DNS", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                  }
-                                  OutlinedButton(
-                                      onClick = { selectedDnsIndex = (selectedDnsIndex + 1) % dnsList.size },
-                                      modifier = Modifier.weight(1f),
-                                      shape = RoundedCornerShape(10.dp),
-                                      border = BorderStroke(1.dp, borderDark)
-                                  ) {
-                                      Text("SWITCH DNS", color = Color.White, fontSize = 12.sp)
-                                  }
-                              }
-                              dnsList.forEachIndexed { idx, preset ->
-                                  val active = idx == selectedDnsIndex
-                                  val pingStr = dnsPings[preset.primary] ?: "Tap Scan"
+                      if (currentPage == AppPage.DNS) {
+                          Surface(
+                              modifier = Modifier.fillMaxWidth(),
+                              shape = RoundedCornerShape(18.dp),
+                              color = cardBg,
+                              border = BorderStroke(1.5.dp, if (dnsConnected) redNeon else blueNeon)
+                          ) {
+                              Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                   Row(
-                                      modifier = Modifier
-                                          .fillMaxWidth()
-                                          .clip(RoundedCornerShape(10.dp))
-                                          .background(if (active) (if (dnsConnected) redSoft else blueSoft) else innerBg)
-                                          .clickable { selectedDnsIndex = idx }
-                                          .padding(horizontal = 12.dp, vertical = 8.dp),
+                                      modifier = Modifier.fillMaxWidth(),
                                       horizontalArrangement = Arrangement.SpaceBetween,
                                       verticalAlignment = Alignment.CenterVertically
                                   ) {
                                       Column {
-                                          Text(preset.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                          Text("${preset.primary} / ${preset.secondary}", color = textMuted, fontSize = 11.sp)
-                                      }
-                                      Text(
-                                          pingStr,
-                                          color = if (active) (if (dnsConnected) redNeon else blueNeon) else Color.White,
-                                          fontSize = 12.sp,
-                                          fontWeight = FontWeight.Bold
-                                      )
-                                  }
-                              }
-                          }
-                      }
-
-                      Surface(
-                          modifier = Modifier.fillMaxWidth(),
-                          shape = RoundedCornerShape(18.dp),
-                          color = cardBg,
-                          border = BorderStroke(1.dp, if (autoCleanCache) redNeon else blueNeon.copy(alpha = 0.35f))
-                      ) {
-                          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                              Text(
-                                  "STORAGE & CACHE CLEANER (SD STYLE)",
-                                  color = if (autoCleanCache) redNeon else blueNeon,
-                                  fontSize = 14.sp,
-                                  fontWeight = FontWeight.Bold
-                              )
-                              Text("${cacheReport.summary}  •  ${telemetry.storageFreeText}", color = Color.White, fontSize = 12.sp)
-                              Text(lastCleanReport, color = textMuted, fontSize = 11.sp)
-                              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                  Button(
-                                      onClick = {
-                                          val cleaned = cleanCacheStorage(context)
-                                          cacheReport = scanCacheStorage(context)
-                                          telemetry = readTelemetry(context)
-                                          lastCleanReport = cleaned
-                                          Toast.makeText(context, cleaned, Toast.LENGTH_SHORT).show()
-                                      },
-                                      modifier = Modifier.weight(1f),
-                                      shape = RoundedCornerShape(10.dp),
-                                      colors = ButtonDefaults.buttonColors(containerColor = redNeon, contentColor = Color.White)
-                                  ) {
-                                      Text("CLEAN NOW", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                  }
-                                  OutlinedButton(
-                                      onClick = {
-                                          cacheReport = scanCacheStorage(context)
-                                          telemetry = readTelemetry(context)
-                                          lastCleanReport = "Scanned: ${cacheReport.summary}"
-                                      },
-                                      modifier = Modifier.weight(1f),
-                                      shape = RoundedCornerShape(10.dp),
-                                      border = BorderStroke(1.dp, borderDark)
-                                  ) {
-                                      Text("SCAN CACHE", color = blueNeon, fontSize = 12.sp)
-                                  }
-                              }
-                          }
-                      }
-
-                      Surface(
-                          modifier = Modifier.fillMaxWidth(),
-                          shape = RoundedCornerShape(18.dp),
-                          color = cardBg,
-                          border = BorderStroke(1.dp, borderDark)
-                      ) {
-                          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                              Text("BOOST CONFIGURE", color = redNeon, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                              SwitchRow("Auto-stop VPN/Pinger on cut", "Stop active services when app closes", autoStopOnCut) { autoStopOnCut = it }
-                              SwitchRow("Auto Boost", "Optimize when launching games", autoBoost) { autoBoost = it }
-                              SwitchRow("DND on game launch", "Focus mode shortcut during play", dndOnGame) { dndOnGame = it }
-                              SwitchRow("Pause auto-sync", "Reduce background sync overhead", pauseSync) { pauseSync = it }
-                              SwitchRow("Boost on game launch", "Clear app cache before session", boostOnLaunch) { boostOnLaunch = it }
-                              Text("Boost strength", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                  listOf("Light", "Balanced", "Aggressive").forEach { mode ->
-                                      val selected = boostStrength == mode
-                                      Box(
-                                          modifier = Modifier
-                                              .weight(1f)
-                                              .clip(RoundedCornerShape(10.dp))
-                                              .background(if (selected) redNeon else innerBg)
-                                              .clickable { boostStrength = mode }
-                                              .padding(vertical = 10.dp),
-                                          contentAlignment = Alignment.Center
-                                      ) {
                                           Text(
-                                              text = mode,
-                                              color = if (selected) Color.White else textMuted,
-                                              fontWeight = FontWeight.Bold,
-                                              fontSize = 12.sp
+                                              "DNS TURBO PAGE",
+                                              color = if (dnsConnected) redNeon else blueNeon,
+                                              fontSize = 15.sp,
+                                              fontWeight = FontWeight.ExtraBold
+                                          )
+                                          Text("Active: ${currentDns.name} (${currentDns.primary})", color = textMuted, fontSize = 11.sp)
+                                      }
+                                      Button(
+                                          onClick = { toggleDns() },
+                                          shape = RoundedCornerShape(10.dp),
+                                          colors = ButtonDefaults.buttonColors(
+                                              containerColor = if (dnsConnected) redNeon else blueNeon,
+                                              contentColor = Color.Black
+                                          )
+                                      ) {
+                                          Text(if (dnsConnected) "STOP" else "START", fontWeight = FontWeight.ExtraBold)
+                                      }
+                                  }
+
+                                  Text(dnsScanStatus, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+
+                                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                      Button(
+                                          onClick = { scanDnsServers() },
+                                          enabled = !scanningDns,
+                                          modifier = Modifier.weight(1f),
+                                          shape = RoundedCornerShape(10.dp),
+                                          colors = ButtonDefaults.buttonColors(
+                                              containerColor = if (dnsConnected) redNeon else blueNeon,
+                                              contentColor = Color.Black
+                                          )
+                                      ) {
+                                          Text(if (scanningDns) "SCANNING..." else "SCAN DNS", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                      }
+                                      OutlinedButton(
+                                          onClick = { selectedDnsIndex = (selectedDnsIndex + 1) % dnsList.size },
+                                          modifier = Modifier.weight(1f),
+                                          shape = RoundedCornerShape(10.dp),
+                                          border = BorderStroke(1.dp, borderDark)
+                                      ) {
+                                          Text("SWITCH DNS", color = Color.White, fontSize = 12.sp)
+                                      }
+                                  }
+
+                                  dnsList.forEachIndexed { idx, preset ->
+                                      val active = idx == selectedDnsIndex
+                                      val pingStr = dnsPings[preset.primary] ?: "Tap Scan"
+                                      Row(
+                                          modifier = Modifier
+                                              .fillMaxWidth()
+                                              .clip(RoundedCornerShape(10.dp))
+                                              .background(if (active) (if (dnsConnected) redSoft else blueSoft) else innerBg)
+                                              .clickable { selectedDnsIndex = idx }
+                                              .padding(horizontal = 12.dp, vertical = 10.dp),
+                                          horizontalArrangement = Arrangement.SpaceBetween,
+                                          verticalAlignment = Alignment.CenterVertically
+                                      ) {
+                                          Column {
+                                              Text(preset.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                              Text("Primary ${preset.primary} • Secondary ${preset.secondary}", color = textMuted, fontSize = 11.sp)
+                                          }
+                                          Text(
+                                              pingStr,
+                                              color = if (active) (if (dnsConnected) redNeon else blueNeon) else Color.White,
+                                              fontSize = 12.sp,
+                                              fontWeight = FontWeight.Bold
                                           )
                                       }
                                   }
@@ -1181,118 +1179,297 @@ jobs:
                           }
                       }
 
-                      Surface(
-                          modifier = Modifier.fillMaxWidth(),
-                          shape = RoundedCornerShape(18.dp),
-                          color = cardBg,
-                          border = BorderStroke(1.dp, borderDark)
-                      ) {
-                          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                              Text("KILL LIST & TARGETS (${killTargets.size})", color = redNeon, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                              Text(killTargets.joinToString(", "), color = Color.White, fontSize = 12.sp)
-                              Row(
-                                  modifier = Modifier.fillMaxWidth(),
-                                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                  verticalAlignment = Alignment.CenterVertically
-                              ) {
-                                  OutlinedTextField(
-                                      value = newTargetName,
-                                      onValueChange = { newTargetName = it },
-                                      placeholder = { Text("Add app/target", color = textMuted, fontSize = 12.sp) },
-                                      singleLine = true,
-                                      modifier = Modifier.weight(1f),
-                                      colors = OutlinedTextFieldDefaults.colors(
-                                          focusedTextColor = Color.White,
-                                          unfocusedTextColor = Color.White,
-                                          focusedBorderColor = redNeon,
-                                          unfocusedBorderColor = borderDark
-                                      )
-                                  )
-                                  Button(
-                                      onClick = {
-                                          val cleaned = newTargetName.trim()
-                                          if (cleaned.isNotEmpty() && !killTargets.contains(cleaned)) {
-                                              killTargets.add(cleaned)
-                                              newTargetName = ""
-                                          }
-                                      },
-                                      shape = RoundedCornerShape(10.dp),
-                                      colors = ButtonDefaults.buttonColors(containerColor = redNeon, contentColor = Color.White)
+                      if (currentPage == AppPage.CACHE) {
+                          Surface(
+                              modifier = Modifier.fillMaxWidth(),
+                              shape = RoundedCornerShape(18.dp),
+                              color = cardBg,
+                              border = BorderStroke(1.5.dp, if (autoCleanCache) redNeon else blueNeon)
+                          ) {
+                              Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                  Row(
+                                      modifier = Modifier.fillMaxWidth(),
+                                      horizontalArrangement = Arrangement.SpaceBetween,
+                                      verticalAlignment = Alignment.CenterVertically
                                   ) {
-                                      Text("ADD", fontWeight = FontWeight.Bold)
+                                      Text(
+                                          "AUTO CACHE PAGE",
+                                          color = if (autoCleanCache) redNeon else blueNeon,
+                                          fontSize = 15.sp,
+                                          fontWeight = FontWeight.ExtraBold
+                                      )
+                                      Button(
+                                          onClick = { autoCleanCache = !autoCleanCache },
+                                          shape = RoundedCornerShape(10.dp),
+                                          colors = ButtonDefaults.buttonColors(
+                                              containerColor = if (autoCleanCache) redNeon else blueNeon,
+                                              contentColor = Color.Black
+                                          )
+                                      ) {
+                                          Text(if (autoCleanCache) "AUTO STOP" else "AUTO START", fontWeight = FontWeight.ExtraBold)
+                                      }
+                                  }
+
+                                  Text(cacheReport.summary, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                  Text(
+                                      "Storage Used: ${telemetry.storageUsedPercent}%  •  Free: ${telemetry.storageFreeText}  •  RAM Free: ${telemetry.ramSummary}",
+                                      color = textMuted,
+                                      fontSize = 11.sp
+                                  )
+                                  Text(lastCleanReport, color = Color.White, fontSize = 12.sp)
+
+                                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                      Button(
+                                          onClick = {
+                                              val cleaned = cleanCacheStorage(context)
+                                              cacheReport = scanCacheStorage(context)
+                                              telemetry = readTelemetry(context)
+                                              lastCleanReport = cleaned
+                                              Toast.makeText(context, cleaned, Toast.LENGTH_SHORT).show()
+                                          },
+                                          modifier = Modifier.weight(1f),
+                                          shape = RoundedCornerShape(10.dp),
+                                          colors = ButtonDefaults.buttonColors(containerColor = redNeon, contentColor = Color.White)
+                                      ) {
+                                          Text("CLEAN NOW", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                      }
+                                      OutlinedButton(
+                                          onClick = {
+                                              cacheReport = scanCacheStorage(context)
+                                              telemetry = readTelemetry(context)
+                                              lastCleanReport = "Scanned: ${cacheReport.summary}"
+                                          },
+                                          modifier = Modifier.weight(1f),
+                                          shape = RoundedCornerShape(10.dp),
+                                          border = BorderStroke(1.dp, borderDark)
+                                      ) {
+                                          Text("SCAN CACHE", color = blueNeon, fontSize = 12.sp)
+                                      }
                                   }
                               }
                           }
                       }
 
-                      OutlinedButton(
-                          onClick = { openSettingSafe(context, Settings.ACTION_INTERNAL_STORAGE_SETTINGS) },
-                          modifier = Modifier.fillMaxWidth(),
-                          shape = RoundedCornerShape(12.dp),
-                          border = BorderStroke(1.dp, borderDark)
-                      ) { Text("Storage Settings", color = Color.White) }
-                      OutlinedButton(
-                          onClick = { openSettingSafe(context, Settings.ACTION_BATTERY_SAVER_SETTINGS) },
-                          modifier = Modifier.fillMaxWidth(),
-                          shape = RoundedCornerShape(12.dp),
-                          border = BorderStroke(1.dp, borderDark)
-                      ) { Text("Battery Settings", color = Color.White) }
-                      OutlinedButton(
-                          onClick = { openSettingSafe(context, Settings.ACTION_DISPLAY_SETTINGS) },
-                          modifier = Modifier.fillMaxWidth(),
-                          shape = RoundedCornerShape(12.dp),
-                          border = BorderStroke(1.dp, borderDark)
-                      ) { Text("Display Settings", color = Color.White) }
-                      OutlinedButton(
-                          onClick = { openSettingSafe(context, Settings.ACTION_WIFI_SETTINGS) },
-                          modifier = Modifier.fillMaxWidth(),
-                          shape = RoundedCornerShape(12.dp),
-                          border = BorderStroke(1.dp, borderDark)
-                      ) { Text("Wi-Fi Settings", color = Color.White) }
-                      OutlinedButton(
-                          onClick = { openSettingSafe(context, Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) },
-                          modifier = Modifier.fillMaxWidth(),
-                          shape = RoundedCornerShape(12.dp),
-                          border = BorderStroke(1.dp, borderDark)
-                      ) { Text("Developer Options", color = Color.White) }
-                      OutlinedButton(
-                          onClick = { openSettingSafe(context, Settings.ACTION_APPLICATION_SETTINGS) },
-                          modifier = Modifier.fillMaxWidth(),
-                          shape = RoundedCornerShape(12.dp),
-                          border = BorderStroke(1.dp, borderDark)
-                      ) { Text("Apps Manager", color = Color.White) }
-                      OutlinedButton(
-                          onClick = { openOwnAppInfo(context) },
-                          modifier = Modifier.fillMaxWidth(),
-                          shape = RoundedCornerShape(12.dp),
-                          border = BorderStroke(1.dp, borderDark)
-                      ) { Text("UltraBoost App Info", color = Color.White) }
+                      if (currentPage == AppPage.BOOSTER) {
+                          Surface(
+                              modifier = Modifier.fillMaxWidth(),
+                              shape = RoundedCornerShape(18.dp),
+                              color = cardBg,
+                              border = BorderStroke(1.5.dp, if (turboModeActive) redNeon else blueNeon)
+                          ) {
+                              Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                  Row(
+                                      modifier = Modifier.fillMaxWidth(),
+                                      horizontalArrangement = Arrangement.SpaceBetween,
+                                      verticalAlignment = Alignment.CenterVertically
+                                  ) {
+                                      Text(
+                                          "GAME BOOSTER PAGE",
+                                          color = if (turboModeActive) redNeon else blueNeon,
+                                          fontSize = 15.sp,
+                                          fontWeight = FontWeight.ExtraBold
+                                      )
+                                      Button(
+                                          onClick = {
+                                              turboModeActive = !turboModeActive
+                                              prefs.edit().putBoolean("turbo_active", turboModeActive).apply()
+                                              if (turboModeActive) performBoost("GAME TURBO")
+                                          },
+                                          shape = RoundedCornerShape(10.dp),
+                                          colors = ButtonDefaults.buttonColors(
+                                              containerColor = if (turboModeActive) redNeon else blueNeon,
+                                              contentColor = Color.Black
+                                          )
+                                      ) {
+                                          Text(if (turboModeActive) "STOP" else "START", fontWeight = FontWeight.ExtraBold)
+                                      }
+                                  }
+
+                                  Text("BOOST CONFIGURE", color = redNeon, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                  SwitchRow("Auto Boost", "Optimize when launching games", autoBoost) { autoBoost = it }
+                                  SwitchRow("DND on game launch", "Focus mode shortcut during play", dndOnGame) { dndOnGame = it }
+                                  SwitchRow("Pause auto-sync", "Reduce background sync overhead", pauseSync) { pauseSync = it }
+                                  SwitchRow("Boost on game launch", "Clear app cache before session", boostOnLaunch) { boostOnLaunch = it }
+                                  SwitchRow("Auto-stop on cut", "Keep OFF unless user stops manually", autoStopOnCut) { autoStopOnCut = it }
+
+                                  Text("Boost strength", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                      listOf("Light", "Balanced", "Aggressive").forEach { mode ->
+                                          val selected = boostStrength == mode
+                                          Box(
+                                              modifier = Modifier
+                                                  .weight(1f)
+                                                  .clip(RoundedCornerShape(10.dp))
+                                                  .background(if (selected) redNeon else innerBg)
+                                                  .clickable { boostStrength = mode }
+                                                  .padding(vertical = 10.dp),
+                                              contentAlignment = Alignment.Center
+                                          ) {
+                                              Text(
+                                                  text = mode,
+                                                  color = if (selected) Color.White else textMuted,
+                                                  fontWeight = FontWeight.Bold,
+                                                  fontSize = 12.sp
+                                              )
+                                          }
+                                      }
+                                  }
+
+                                  HorizontalDivider(color = borderDark)
+                                  Text("KILL LIST & TARGETS (${killTargets.size})", color = redNeon, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                  Text(killTargets.joinToString(", "), color = Color.White, fontSize = 12.sp)
+                                  Row(
+                                      modifier = Modifier.fillMaxWidth(),
+                                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                      verticalAlignment = Alignment.CenterVertically
+                                  ) {
+                                      OutlinedTextField(
+                                          value = newTargetName,
+                                          onValueChange = { newTargetName = it },
+                                          placeholder = { Text("Add app/target", color = textMuted, fontSize = 12.sp) },
+                                          singleLine = true,
+                                          modifier = Modifier.weight(1f),
+                                          colors = OutlinedTextFieldDefaults.colors(
+                                              focusedTextColor = Color.White,
+                                              unfocusedTextColor = Color.White,
+                                              focusedBorderColor = redNeon,
+                                              unfocusedBorderColor = borderDark
+                                          )
+                                      )
+                                      Button(
+                                          onClick = {
+                                              val cleaned = newTargetName.trim()
+                                              if (cleaned.isNotEmpty() && !killTargets.contains(cleaned)) {
+                                                  killTargets.add(cleaned)
+                                                  newTargetName = ""
+                                              }
+                                          },
+                                          shape = RoundedCornerShape(10.dp),
+                                          colors = ButtonDefaults.buttonColors(containerColor = redNeon, contentColor = Color.White)
+                                      ) {
+                                          Text("ADD", fontWeight = FontWeight.Bold)
+                                      }
+                                  }
+
+                                  OutlinedButton(
+                                      onClick = { openSettingSafe(context, Settings.ACTION_INTERNAL_STORAGE_SETTINGS) },
+                                      modifier = Modifier.fillMaxWidth(),
+                                      shape = RoundedCornerShape(12.dp),
+                                      border = BorderStroke(1.dp, borderDark)
+                                  ) { Text("Storage Settings", color = Color.White) }
+                                  OutlinedButton(
+                                      onClick = { openSettingSafe(context, Settings.ACTION_BATTERY_SAVER_SETTINGS) },
+                                      modifier = Modifier.fillMaxWidth(),
+                                      shape = RoundedCornerShape(12.dp),
+                                      border = BorderStroke(1.dp, borderDark)
+                                  ) { Text("Battery Settings", color = Color.White) }
+                                  OutlinedButton(
+                                      onClick = { openSettingSafe(context, Settings.ACTION_DISPLAY_SETTINGS) },
+                                      modifier = Modifier.fillMaxWidth(),
+                                      shape = RoundedCornerShape(12.dp),
+                                      border = BorderStroke(1.dp, borderDark)
+                                  ) { Text("Display Settings", color = Color.White) }
+                                  OutlinedButton(
+                                      onClick = { openSettingSafe(context, Settings.ACTION_WIFI_SETTINGS) },
+                                      modifier = Modifier.fillMaxWidth(),
+                                      shape = RoundedCornerShape(12.dp),
+                                      border = BorderStroke(1.dp, borderDark)
+                                  ) { Text("Wi-Fi Settings", color = Color.White) }
+                                  OutlinedButton(
+                                      onClick = { openSettingSafe(context, Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) },
+                                      modifier = Modifier.fillMaxWidth(),
+                                      shape = RoundedCornerShape(12.dp),
+                                      border = BorderStroke(1.dp, borderDark)
+                                  ) { Text("Developer Options", color = Color.White) }
+                                  OutlinedButton(
+                                      onClick = { openSettingSafe(context, Settings.ACTION_APPLICATION_SETTINGS) },
+                                      modifier = Modifier.fillMaxWidth(),
+                                      shape = RoundedCornerShape(12.dp),
+                                      border = BorderStroke(1.dp, borderDark)
+                                  ) { Text("Apps Manager", color = Color.White) }
+                                  OutlinedButton(
+                                      onClick = { openOwnAppInfo(context) },
+                                      modifier = Modifier.fillMaxWidth(),
+                                      shape = RoundedCornerShape(12.dp),
+                                      border = BorderStroke(1.dp, borderDark)
+                                  ) { Text("UltraBoost App Info", color = Color.White) }
+                              }
+                          }
+                      }
                   }
 
-                  Surface(
+                  Column(
                       modifier = Modifier
                           .align(Alignment.BottomCenter)
                           .fillMaxWidth()
-                          .padding(horizontal = 12.dp, vertical = 10.dp),
-                      shape = RoundedCornerShape(20.dp),
-                      color = Color(0xFF10131A),
-                      border = BorderStroke(1.dp, blueNeon.copy(alpha = 0.45f))
+                          .background(
+                              Brush.verticalGradient(
+                                  colors = listOf(Color.Transparent, Color(0xFF090A0D), Color(0xFF090A0D))
+                              )
+                          ),
+                      verticalArrangement = Arrangement.spacedBy(6.dp)
                   ) {
-                      Row(
-                          modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
-                          horizontalArrangement = Arrangement.spacedBy(8.dp)
+                      Surface(
+                          modifier = Modifier
+                              .fillMaxWidth()
+                              .padding(horizontal = 12.dp),
+                          shape = RoundedCornerShape(14.dp),
+                          color = Color(0xFF12151D),
+                          border = BorderStroke(1.dp, redNeon.copy(alpha = 0.45f))
                       ) {
-                          DockActionButton("BOOST", redNeon, Modifier.weight(1f)) { performBoost("DOCK BOOST") }
-                          DockActionButton("SCAN DNS", blueNeon, Modifier.weight(1f)) { scanDnsServers() }
-                          DockActionButton("CLEAN", redNeon, Modifier.weight(1f)) {
-                              val msg = cleanCacheStorage(context)
-                              cacheReport = scanCacheStorage(context)
-                              telemetry = readTelemetry(context)
-                              lastCleanReport = msg
-                              Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                          Row(
+                              modifier = Modifier
+                                  .fillMaxWidth()
+                                  .padding(horizontal = 6.dp, vertical = 6.dp),
+                              horizontalArrangement = Arrangement.spacedBy(4.dp)
+                          ) {
+                              AppPage.values().forEach { page ->
+                                  val selected = currentPage == page
+                                  Box(
+                                      modifier = Modifier
+                                          .weight(1f)
+                                          .clip(RoundedCornerShape(10.dp))
+                                          .background(if (selected) redNeon else innerBg)
+                                          .clickable { currentPage = page }
+                                          .padding(vertical = 7.dp),
+                                      contentAlignment = Alignment.Center
+                                  ) {
+                                      Text(
+                                          text = page.label,
+                                          color = if (selected) Color.White else textMuted,
+                                          fontSize = 9.sp,
+                                          fontWeight = FontWeight.ExtraBold,
+                                          maxLines = 1
+                                      )
+                                  }
+                              }
                           }
-                          DockActionButton("SETTINGS", blueNeon, Modifier.weight(1f)) {
-                              openSettingSafe(context, Settings.ACTION_SETTINGS)
+                      }
+
+                      Surface(
+                          modifier = Modifier
+                              .fillMaxWidth()
+                              .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                          shape = RoundedCornerShape(20.dp),
+                          color = Color(0xFF10131A),
+                          border = BorderStroke(1.dp, blueNeon.copy(alpha = 0.45f))
+                      ) {
+                          Row(
+                              modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+                              horizontalArrangement = Arrangement.spacedBy(8.dp)
+                          ) {
+                              DockActionButton("BOOST", redNeon, Modifier.weight(1f)) { performBoost("DOCK BOOST") }
+                              DockActionButton("SCAN DNS", blueNeon, Modifier.weight(1f)) { scanDnsServers() }
+                              DockActionButton("CLEAN", redNeon, Modifier.weight(1f)) {
+                                  val msg = cleanCacheStorage(context)
+                                  cacheReport = scanCacheStorage(context)
+                                  telemetry = readTelemetry(context)
+                                  lastCleanReport = msg
+                                  Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                              }
+                              DockActionButton("SETTINGS", blueNeon, Modifier.weight(1f)) {
+                                  openSettingSafe(context, Settings.ACTION_SETTINGS)
+                              }
                           }
                       }
                   }
@@ -1311,7 +1488,8 @@ jobs:
               blueNeon: Color,
               blueSoft: Color,
               cardBg: Color,
-              onClick: () -> Unit
+              onPowerClick: () -> Unit,
+              onOpenPage: () -> Unit
           ) {
               val ringColor = if (isStarted) redNeon else blueNeon
               val glowSoft = if (isStarted) redSoft else blueSoft
@@ -1327,7 +1505,17 @@ jobs:
                       horizontalAlignment = Alignment.CenterHorizontally,
                       verticalArrangement = Arrangement.spacedBy(8.dp)
                   ) {
-                      Text(title, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                      Text(
+                          text = title,
+                          color = Color.White,
+                          fontSize = 11.sp,
+                          fontWeight = FontWeight.Bold,
+                          maxLines = 1,
+                          modifier = Modifier
+                              .clip(RoundedCornerShape(6.dp))
+                              .clickable(onClick = onOpenPage)
+                              .padding(horizontal = 4.dp, vertical = 2.dp)
+                      )
                       Box(
                           modifier = Modifier
                               .size(96.dp)
@@ -1339,7 +1527,7 @@ jobs:
                               modifier = Modifier
                                   .size(84.dp)
                                   .clip(CircleShape)
-                                  .clickable(onClick = onClick),
+                                  .clickable(onClick = onPowerClick),
                               shape = CircleShape,
                               color = Color(0xFF0B0D12),
                               border = BorderStroke(3.dp, ringColor)
@@ -1353,7 +1541,14 @@ jobs:
                               }
                           }
                       }
-                      Text(subtitle, color = ringColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                      Text(
+                          text = subtitle,
+                          color = ringColor,
+                          fontSize = 11.sp,
+                          fontWeight = FontWeight.SemiBold,
+                          maxLines = 1,
+                          modifier = Modifier.clickable(onClick = onOpenPage)
+                      )
                   }
               }
           }
