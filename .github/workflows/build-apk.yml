@@ -22,7 +22,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Write Clean Project & v1.6.0 Full Red-Black App
+      - name: Write Clean Project & v1.7.0 Full Red-Black App
         run: |
           rm -f settings.gradle build.gradle app/build.gradle settings.gradle.kts build.gradle.kts app/build.gradle.kts app/src/main/AndroidManifest.xml app/src/main/java/com/ultraboost/pro/MainActivity.kt app/src/main/java/com/ultraboost/pro/DnsBoostVpnService.kt
           mkdir -p app/src/main/java/com/ultraboost/pro app/src/main/res/values app/src/main/res/drawable
@@ -71,8 +71,8 @@ jobs:
             '        applicationId = "com.ultraboost.pro"' \
             '        minSdk = 24' \
             '        targetSdk = 34' \
-            '        versionCode = 9' \
-            '        versionName = "1.6.0-REDPRO"' \
+            '        versionCode = 10' \
+            '        versionName = "1.7.0-REDPRO"' \
             '    }' \
             '    buildTypes {' \
             '        release {' \
@@ -494,13 +494,13 @@ jobs:
             '    var targetBarProgress by remember { mutableStateOf(0f) }' \
             '    val animatedBarProgress by animateFloatAsState(' \
             '        targetValue = targetBarProgress,' \
-            '        animationSpec = tween(durationMillis = 1200),' \
+            '        animationSpec = tween(durationMillis = 1250),' \
             '        label = "RedIntroBar"' \
             '    )' \
             '' \
             '    LaunchedEffect(Unit) {' \
             '        targetBarProgress = 1f' \
-            '        delay(1300)' \
+            '        delay(1350)' \
             '        showSplash = false' \
             '    }' \
             '' \
@@ -519,7 +519,7 @@ jobs:
             '            .fillMaxSize()' \
             '            .background(' \
             '                Brush.verticalGradient(' \
-            '                    colors = listOf(Color(0xFF1A060A), Color(0xFF090A0D), Color(0xFF050507))' \
+            '                    colors = listOf(Color(0xFF1F060B), Color(0xFF090A0D), Color(0xFF050507))' \
             '                )' \
             '            ),' \
             '        contentAlignment = Alignment.Center' \
@@ -527,9 +527,9 @@ jobs:
             '        Canvas(modifier = Modifier.fillMaxSize()) {' \
             '            drawCircle(' \
             '                brush = Brush.radialGradient(' \
-            '                    colors = listOf(Color(0x55FF2E4C), Color.Transparent),' \
+            '                    colors = listOf(Color(0x66FF2E4C), Color.Transparent),' \
             '                    center = Offset(size.width * 0.5f, size.height * 0.42f),' \
-            '                    radius = size.minDimension * 0.55f' \
+            '                    radius = size.minDimension * 0.58f' \
             '                )' \
             '            )' \
             '        }' \
@@ -540,16 +540,16 @@ jobs:
             '            modifier = Modifier.padding(horizontal = 32.dp)' \
             '        ) {' \
             '            Surface(' \
-            '                modifier = Modifier.size(112.dp),' \
+            '                modifier = Modifier.size(116.dp),' \
             '                shape = CircleShape,' \
-            '                color = Color(0xFF14090C),' \
+            '                color = Color(0xFF16080C),' \
             '                border = BorderStroke(3.dp, redAccent)' \
             '            ) {' \
             '                Box(contentAlignment = Alignment.Center) {' \
             '                    Surface(' \
-            '                        modifier = Modifier.size(88.dp),' \
+            '                        modifier = Modifier.size(90.dp),' \
             '                        shape = CircleShape,' \
-            '                        color = Color(0xFF280C12),' \
+            '                        color = Color(0xFF2B0C13),' \
             '                        border = BorderStroke(1.5.dp, Color(0xFFFF6B81))' \
             '                    ) {' \
             '                        Box(contentAlignment = Alignment.Center) {' \
@@ -572,7 +572,7 @@ jobs:
             '                letterSpacing = 2.sp' \
             '            )' \
             '            Text(' \
-            '                text = "RED TURBO • DNS • PINGER • STORAGE",' \
+            '                text = "RED TURBO • DNS • NETWORK PINGER",' \
             '                color = redAccent,' \
             '                fontSize = 11.sp,' \
             '                fontWeight = FontWeight.Bold,' \
@@ -628,9 +628,8 @@ jobs:
             '    var pauseSync by remember { mutableStateOf(true) }' \
             '    var boostOnLaunch by remember { mutableStateOf(true) }' \
             '    var boostStrength by remember { mutableStateOf("Aggressive") }' \
-            '    var statusBanner by remember { mutableStateOf("v1.6.0-REDPRO READY") }' \
+            '    var statusBanner by remember { mutableStateOf("v1.7.0-REDPRO READY") }' \
             '' \
-            '    // SD-style Storage & Cache Cleaner state' \
             '    var cacheReport by remember { mutableStateOf(scanCacheStorage(context)) }' \
             '    var lastCleanReport by remember { mutableStateOf("Auto-clean ready") }' \
             '' \
@@ -661,7 +660,6 @@ jobs:
             '    val dnsPings = remember { mutableStateMapOf<String, String>() }' \
             '    val currentDns = dnsList[selectedDnsIndex]' \
             '' \
-            '    // Independent Network Pinger state' \
             '    val pingTargets = remember { listOf("1.1.1.1", "8.8.8.8", "8.8.4.4", "9.9.9.9") }' \
             '    var pingTargetHost by remember { mutableStateOf("1.1.1.1") }' \
             '    var pingerRunning by remember { mutableStateOf(false) }' \
@@ -816,49 +814,6 @@ jobs:
             '            }' \
             '            QuickTile("AUDIO EQ", innerBg, redAccent, Modifier.weight(1f)) {' \
             '                openSettingSafe(context, Settings.ACTION_SOUND_SETTINGS)' \
-            '            }' \
-            '        }' \
-            '' \
-            '        // SD-style Storage & Cache Auto-Cleaner Module' \
-            '        Surface(' \
-            '            modifier = Modifier.fillMaxWidth(),' \
-            '            shape = RoundedCornerShape(18.dp),' \
-            '            color = cardBg,' \
-            '            border = BorderStroke(1.dp, borderRed)' \
-            '        ) {' \
-            '            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {' \
-            '                Text("STORAGE & CACHE CLEANER (SD STYLE)", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)' \
-            '                Text("${cacheReport.summary}  •  ${telemetry.storageFreeText}", color = redAccent, fontSize = 12.sp)' \
-            '                Text(lastCleanReport, color = textMuted, fontSize = 11.sp)' \
-            '                SwitchRow("Auto-clean cache on launch", "Automatically purge cache & temp files", autoCleanCache) { autoCleanCache = it }' \
-            '                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {' \
-            '                    Button(' \
-            '                        onClick = {' \
-            '                            val cleaned = cleanCacheStorage(context)' \
-            '                            cacheReport = scanCacheStorage(context)' \
-            '                            telemetry = readTelemetry(context)' \
-            '                            lastCleanReport = cleaned' \
-            '                            Toast.makeText(context, cleaned, Toast.LENGTH_SHORT).show()' \
-            '                        },' \
-            '                        modifier = Modifier.weight(1f),' \
-            '                        shape = RoundedCornerShape(10.dp),' \
-            '                        colors = ButtonDefaults.buttonColors(containerColor = redAccent, contentColor = Color.White)' \
-            '                    ) {' \
-            '                        Text("CLEAN NOW", fontWeight = FontWeight.Bold, fontSize = 12.sp)' \
-            '                    }' \
-            '                    OutlinedButton(' \
-            '                        onClick = {' \
-            '                            cacheReport = scanCacheStorage(context)' \
-            '                            telemetry = readTelemetry(context)' \
-            '                            lastCleanReport = "Scanned: ${cacheReport.summary}"' \
-            '                        },' \
-            '                        modifier = Modifier.weight(1f),' \
-            '                        shape = RoundedCornerShape(10.dp),' \
-            '                        border = BorderStroke(1.dp, borderRed)' \
-            '                    ) {' \
-            '                        Text("SCAN CACHE", color = Color.White, fontSize = 12.sp)' \
-            '                    }' \
-            '                }' \
             '            }' \
             '        }' \
             '' \
@@ -1018,6 +973,49 @@ jobs:
             '                            Text("${preset.primary} / ${preset.secondary}", color = textMuted, fontSize = 11.sp)' \
             '                        }' \
             '                        Text(pingStr, color = if (active) redAccent else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)' \
+            '                    }' \
+            '                }' \
+            '            }' \
+            '        }' \
+            '' \
+            '        // SD-style Storage & Cache Auto-Cleaner Module' \
+            '        Surface(' \
+            '            modifier = Modifier.fillMaxWidth(),' \
+            '            shape = RoundedCornerShape(18.dp),' \
+            '            color = cardBg,' \
+            '            border = BorderStroke(1.dp, borderRed)' \
+            '        ) {' \
+            '            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {' \
+            '                Text("STORAGE & CACHE CLEANER (SD STYLE)", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)' \
+            '                Text("${cacheReport.summary}  •  ${telemetry.storageFreeText}", color = redAccent, fontSize = 12.sp)' \
+            '                Text(lastCleanReport, color = textMuted, fontSize = 11.sp)' \
+            '                SwitchRow("Auto-clean cache on launch", "Automatically purge cache & temp files", autoCleanCache) { autoCleanCache = it }' \
+            '                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {' \
+            '                    Button(' \
+            '                        onClick = {' \
+            '                            val cleaned = cleanCacheStorage(context)' \
+            '                            cacheReport = scanCacheStorage(context)' \
+            '                            telemetry = readTelemetry(context)' \
+            '                            lastCleanReport = cleaned' \
+            '                            Toast.makeText(context, cleaned, Toast.LENGTH_SHORT).show()' \
+            '                        },' \
+            '                        modifier = Modifier.weight(1f),' \
+            '                        shape = RoundedCornerShape(10.dp),' \
+            '                        colors = ButtonDefaults.buttonColors(containerColor = redAccent, contentColor = Color.White)' \
+            '                    ) {' \
+            '                        Text("CLEAN NOW", fontWeight = FontWeight.Bold, fontSize = 12.sp)' \
+            '                    }' \
+            '                    OutlinedButton(' \
+            '                        onClick = {' \
+            '                            cacheReport = scanCacheStorage(context)' \
+            '                            telemetry = readTelemetry(context)' \
+            '                            lastCleanReport = "Scanned: ${cacheReport.summary}"' \
+            '                        },' \
+            '                        modifier = Modifier.weight(1f),' \
+            '                        shape = RoundedCornerShape(10.dp),' \
+            '                        border = BorderStroke(1.dp, borderRed)' \
+            '                    ) {' \
+            '                        Text("SCAN CACHE", color = Color.White, fontSize = 12.sp)' \
             '                    }' \
             '                }' \
             '            }' \
