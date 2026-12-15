@@ -17,27 +17,12 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Create Project & Gradle Wrapper
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Create UltraBoost Pro Project
         run: |
-          mkdir -p gradle/wrapper app/src/main/java/com/ultraboost/pro app/src/main/res/values app/src/main/res/drawable
-
-          cat << 'EOF' > gradle/wrapper/gradle-wrapper.properties
-          distributionBase=GRADLE_USER_HOME
-          distributionPath=wrapper/dists
-          distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-bin.zip
-          networkTimeout=10000
-          validateDistributionUrl=true
-          zipStoreBase=GRADLE_USER_HOME
-          zipStorePath=wrapper/dists
-          EOF
-
-          curl -sSL -o gradle/wrapper/gradle-wrapper.jar https://raw.githubusercontent.com/gradle/gradle/v8.7.0/gradle/wrapper/gradle-wrapper.jar
-
-          cat << 'EOF' > gradlew
-          #!/usr/bin/env sh
-          exec java -Xmx2048m -jar "$(dirname "$0")/gradle/wrapper/gradle-wrapper.jar" "$@"
-          EOF
-          chmod +x gradlew
+          mkdir -p app/src/main/java/com/ultraboost/pro app/src/main/res/values app/src/main/res/drawable
 
           cat << 'EOF' > settings.gradle.kts
           pluginManagement {
@@ -88,8 +73,8 @@ jobs:
                   applicationId = "com.ultraboost.pro"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 23
-                  versionName = "2.3.0-WRAPPER-FIX"
+                  versionCode = 24
+                  versionName = "2.4.0-WRAPPER-REAL"
               }
 
               buildTypes {
@@ -707,7 +692,7 @@ jobs:
               var pauseSync by remember { mutableStateOf(true) }
               var boostOnLaunch by remember { mutableStateOf(true) }
               var boostStrength by remember { mutableStateOf("Aggressive") }
-              var statusBanner by remember { mutableStateOf("v2.3.0-WRAPPER-FIX • AUTO-STOP ON CUT") }
+              var statusBanner by remember { mutableStateOf("v2.4.0-WRAPPER-REAL • AUTO-STOP ON CUT") }
 
               var cacheReport by remember { mutableStateOf(scanCacheStorage(context)) }
               var lastCleanReport by remember { mutableStateOf("Cache auto-clean is STOPPED (Blue Neon)") }
@@ -1440,8 +1425,10 @@ jobs:
           }
           EOF
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+      - name: Generate Gradle Wrapper & Build APK
+        run: |
+          gradle wrapper --gradle-version 8.7 --distribution-type bin
+          ./gradlew :app:assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
